@@ -30,7 +30,7 @@ Tech stack, deployment, database schema, and on-disk layout. (Merged from the fo
 
 ## Database Setup
 
-**Default DB name is `sentinel1_flood`**, not `orbit_u_datalab` — that's what `.env.example`, `etl/config.py`, `etl/database_client.py`'s `from_env()` default, and `docker-compose.yml` all actually use. The project's public name ("Orbit-U: The DataLab") and its database name are historical leftovers from before the rename and were never reconciled; rename it in your own `.env` if you want them to match.
+**Default DB name is `sentinel1_flood`** — that's what `.env.example`, `etl/config.py`, `etl/database_client.py`'s `from_env()` default, and `docker-compose.yml` all use. Set a different name (e.g. `orbit_u_datalab`) in your own `.env` if you prefer.
 
 ```bash
 # Create database

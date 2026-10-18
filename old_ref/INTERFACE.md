@@ -590,7 +590,7 @@ Formatted with `new Date(iso).toLocaleString('id-ID')`
 
 ```
 ┌─────────────────────────────────────────────────┐
-│ [ICON] Orbit-U    |  Status  | Time   │
+│ [ICON] Orbit-U        |  Status  | Time   │
 │ Konsol Data Banjir          | [●] Online       │
 └─────────────────────────────────────────────────┘
 ```

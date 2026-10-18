@@ -483,7 +483,7 @@ A compact 56px pill showing only the logo; expands when the pointer enters the t
 
 ```
 ┌────────────────────────────────────────────────────────────────────────────────┐
-│ LOGO  ORBIT-U     Home │ Create Dataset │ Dataset Catalog │ Live Monitoring  ● Connected │
+│ LOGO  ORBIT-U         Home │ Create Dataset │ Dataset Catalog │ Live Monitoring  ● Connected │
 │       SENTINEL/MODIS/GPM                                                       │
 └────────────────────────────────────────────────────────────────────────────────┘
 ```
