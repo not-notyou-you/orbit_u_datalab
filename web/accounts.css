@@ -4,7 +4,7 @@
 html, body.accounts, body.accounts main { pointer-events: auto; }
 .acc { max-width: 1100px; margin: 0 auto; padding: 120px 24px 64px; }
 .acc-title { margin: 0 0 18px; font-size: 28px; font-weight: 700; letter-spacing: -0.01em; color: var(--text); }
-.acc-table-wrap { overflow-x: auto; border: 1px solid var(--glass-border); border-radius: var(--radius); background: var(--glass-bg); }
+.acc-table-wrap { position: relative; overflow-x: auto; border: 1px solid var(--glass-border); border-radius: var(--radius); background: var(--glass-bg); }
 .acc-table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
 .acc-table thead th { text-align: left; padding: 0; white-space: nowrap; background: linear-gradient(180deg, rgba(0,240,255,0.14), rgba(0,240,255,0.07)); border-bottom: 1px solid rgba(0,240,255,0.35); }
 .acc-sort { display: inline-flex; align-items: center; gap: 6px; width: 100%; padding: 13px 14px; border: 0; background: transparent; cursor: pointer;

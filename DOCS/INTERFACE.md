@@ -90,8 +90,8 @@ POST /api/datasets
 
 **Validation**:
 - `sources`: At least 1 key required. Each key must have non-empty `processing` array.
-- `fusion_strategy`: Required if `sources` has >1 key, must be null/omitted if only 1 key. Values: `CO_OCCURRENCE`, `FULL_COVERAGE`, `HYBRID`. See DOCS/PIPELINE.md "Strategies: two axes, not one" — the strategy controls **both** which aux dates are downloaded and which dates become an HDF5.
-- `fusion_output_only` (bool, default `false`): keep only the fusion HDF5s; per-satellite artifacts are deleted **after** each date's stack is written. Not a "skip processing" switch — fusion reads those artifacts, so they are still built. Rejected with 400 if no `fusion_strategy` is set, since that would leave the dataset empty.
+- `fusion_strategy`: Required if `sources` has >1 key **and** includes `sentinel1`; must be null/omitted if only 1 key, or if `sentinel1` is absent (fusion is anchored on Sentinel-1 — a MODIS+GPM dataset never writes a fusion file, so a strategy there is rejected with 422 `fusion_strategy must be null without sentinel1: ...`; MODIS/GPM are still downloaded and processed per day). Values: `CO_OCCURRENCE`, `FULL_COVERAGE`, `HYBRID`. See DOCS/PIPELINE.md "Strategies: two axes, not one" — the strategy controls **both** which aux dates are downloaded and which dates become an HDF5.
+- `fusion_output_only` (bool, default `false`): keep only the fusion HDF5s; per-satellite artifacts are deleted **after** each date's stack is written. Not a "skip processing" switch — fusion reads those artifacts, so they are still built. Rejected with 400 if no `fusion_strategy` is set (including every dataset without `sentinel1`), since that would leave the dataset empty.
 - `s1_match_tolerance_days` (int 0–14, default `2`): `FULL_COVERAGE` only. How far it may borrow a Sentinel-1 scene from a neighbouring date. `0` means same-day only. Days with no scene in range still produce a file, with the `sentinel1/` group filled with NaN; the gap actually used is recorded in `fusion_products.s1_offset_days` (NULL when there was no scene at all).
 - `preview_options`: Optional. Values: `GRAYSCALE`, `COLORED`, `COMPOSITE`.
 - `date_end >= date_start`.
@@ -107,9 +107,11 @@ POST /api/datasets
       { "source": "gpm", "processing": ["RAW"] }
     ]
   }
-→ 400 { "detail": "fusion_strategy required when multiple sources configured" }
-→ 400 { "detail": "sources.modis.processing must contain at least one value" }
+→ 422 { "detail": "fusion_strategy required when multiple sources configured" }
+→ 422 { "detail": "sources: sources.modis.processing must contain at least one value" }
+→ 400 { "detail": "fusion_output_only needs fusion_strategy: ..." }
 ```
+Body validation (Pydantic, `api/schemas.py` `CreateDatasetRequest`) answers **422** through the flattening handler in `api/main.py`; only errors raised later by `DatasetManager`/`database_client` (unknown region, `fusion_output_only` without a strategy, ...) answer 400.
 `job_id` is an integer (`dataset_jobs.job_id`), not a UUID. The job starts immediately only if fewer than `MAX_ACTIVE_JOBS` (default 2) dataset jobs are running; otherwise it stays `QUEUED` in a FIFO queue.
 
 #### List Datasets
@@ -164,7 +166,7 @@ GET /api/datasets/{id}/logs?stage=LEE_FILTER&status=FAILED&scene_id=...&limit=20
 GET /api/datasets/{id}/download?tier=cog&source=modis
 → 200 (streaming ZIP)
 ```
-No filters: the whole dataset. `tier` alone: just that tier across all sources. `tier` + `source`: one source at one tier (e.g. only MODIS COG, to avoid pulling tens of GB of RAW). `source` without `tier` is rejected (400). Accepts both the D14 tier names and the legacy medallion names (`?tier=gold` and `?tier=cog` are equivalent — see DOCS/DECISIONS.md D14).
+No filters: the whole dataset. `tier` alone: just that tier across all sources. `tier` + `source`: one source at one tier (e.g. only MODIS COG, to avoid pulling tens of GB of RAW). `source` without `tier` is rejected (400). The ZIP is built in `data/_tmp_downloads/` (next to `data/datasets/`, not the system temp dir), deleted if building it fails, deleted by a `BackgroundTask` once the response is sent, and any leftovers there are removed at API startup. Accepts both the D14 tier names and the legacy medallion names (`?tier=gold` and `?tier=cog` are equivalent — see DOCS/DECISIONS.md D14).
 
 #### metadata.json (as written to disk)
 ```
@@ -458,13 +460,13 @@ There is no `code`/`details` envelope — `error`/`code` fields described in ear
 
 | HTTP | Typical cause |
 |---|---|
-| 400 | Invalid request body/query (e.g. bad tier name, `fusion_strategy` required, fewer than 2 `dataset_ids` for a merge, bad date format, 6th Live Area, report generation failed) |
+| 400 | Invalid request body/query (e.g. bad tier name, `fusion_output_only` without a strategy, fewer than 2 `dataset_ids` for a merge, bad date format, 6th Live Area, report generation failed) |
 | 401 | Not signed in / missing or wrong access key (`{"detail": "Authentication required"}`) |
 | 403 | Attempted write on a `SEEDER` region; cookie-authenticated write without `X-Requested-With: DataLab`; non-local request while `API_KEY` is empty |
 | 429 | Too many failed sign-in attempts (`Retry-After` header) |
 | 404 | Resource doesn't exist, or exists but the requested sub-resource hasn't been produced yet (e.g. quality metrics before module6 ran) |
 | 409 | Duplicate name, or overwriting existing output without `overwrite=true` |
-| 422 | Pydantic request validation failure |
+| 422 | Pydantic request validation failure (incl. Create Dataset body: `fusion_strategy` required/forbidden, bad `sources`, `date_end < date_start`) |
 | 500 | Unhandled server error |
 | 503 | Database connection failed |
 

@@ -113,6 +113,37 @@ def fetch_land_geometries(bbox: tuple[float, float, float, float], database_url:
     return geoms
 
 
+LOAD_HINT = (
+    "isi tabel reference_land_polygons dengan ogr2ogr -f PGDUMP dari OSM land "
+    "polygons (lihat database/migrations/023_reference_land_polygons.sql)"
+)
+
+
+def land_table_has_rows(database_url: str) -> bool:
+    """Apakah tabel poligon daratan ada DAN berisi minimal satu baris.
+
+    Dipakai untuk membedakan "tidak ada poligon yang memotong AOI" karena
+    tabelnya kosong/belum dimuat (data referensi tidak tersedia) dari karena
+    AOI-nya sungguh di laut. Tanpa pembedaan ini tabel kosong menghasilkan
+    land_distance "100% laut" tanpa peringatan apa pun.
+    """
+    from sqlalchemy import create_engine, text
+
+    engine = create_engine(database_url)
+    try:
+        with engine.connect() as con:
+            exists = con.execute(
+                text("SELECT to_regclass(:t) IS NOT NULL"), {"t": LAND_TABLE}
+            ).scalar()
+            if not exists:
+                return False
+            return bool(con.execute(
+                text(f"SELECT EXISTS (SELECT 1 FROM {LAND_TABLE} LIMIT 1)")
+            ).scalar())
+    finally:
+        engine.dispose()
+
+
 def rasterize_land(geoms, transform: Affine, shape: tuple[int, int]) -> np.ndarray:
     """Poligon -> bool, True di darat.
 

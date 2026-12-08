@@ -127,6 +127,41 @@ FLAT_RAW_SOURCES: frozenset[str] = frozenset({"modis", "gpm"})
 
 DATA_ROOT = Path("data") / "datasets"
 
+# ZIP unduhan sementara. Duduk SEJAJAR data/datasets/ (bukan di dalamnya,
+# supaya tidak terbaca sebagai folder dataset oleh storage/reuse_granule) dan
+# di drive data yang sama — bukan di temp sistem, yang di mesin ini drive C:
+# hampir penuh. Diakses lewat fungsi supaya ikut DATA_ROOT yang di-monkeypatch.
+TMP_DOWNLOADS_DIRNAME = "_tmp_downloads"
+TMP_DOWNLOAD_PREFIX = "dl_"
+
+
+def get_tmp_downloads_dir() -> Path:
+    """Folder ZIP unduhan sementara; dibuat bila belum ada."""
+    d = DATA_ROOT.parent / TMP_DOWNLOADS_DIRNAME
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def cleanup_tmp_downloads() -> int:
+    """Hapus sisa ZIP unduhan (mis. proses mati di tengah membangun ZIP).
+
+    Dipanggil saat startup. Aman walau ada unduhan yang sedang dialirkan
+    proses lain: di Windows berkas yang masih terbuka gagal dihapus (diabaikan),
+    di Linux unlink tidak memutus pembaca yang sudah membukanya.
+    Mengembalikan jumlah berkas yang terhapus."""
+    d = DATA_ROOT.parent / TMP_DOWNLOADS_DIRNAME
+    if not d.is_dir():
+        return 0
+    removed = 0
+    for f in d.glob(f"{TMP_DOWNLOAD_PREFIX}*.zip"):
+        try:
+            f.unlink()
+            removed += 1
+        except OSError:
+            pass
+    return removed
+
+
 # Folder di root dataset yang bukan folder tanggal.
 GRANULE_CACHE_DIRNAME = "_granule_cache"
 SCRATCH_DIRNAME = "_work"

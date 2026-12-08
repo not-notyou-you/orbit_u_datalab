@@ -286,13 +286,26 @@ def download_dataset(
     if not files:
         raise HTTPException(404, "There are no files to download with this filter")
 
-    tmp = tempfile.NamedTemporaryFile(suffix=".zip", delete=False)
+    # ZIP dibangun di data/_tmp_downloads/, bukan di temp sistem (C:, nyaris
+    # penuh), dan dihapus bila gagal di tengah jalan — sebelumnya sisa ZIP
+    # 2,6 GB dan 1,6 GB tertinggal di temp setelah pembuatan ZIP gagal.
+    tmp = tempfile.NamedTemporaryFile(
+        prefix=fm.TMP_DOWNLOAD_PREFIX, suffix=".zip",
+        dir=fm.get_tmp_downloads_dir(), delete=False,
+    )
     tmp.close()
-    with zipfile.ZipFile(tmp.name, "w", zipfile.ZIP_DEFLATED) as zf:
-        for f in files:
-            # arcname tetap relatif ke root dataset walau di-filter, supaya ZIP
-            # parsial dan ZIP penuh punya struktur folder yang sama.
-            zf.write(f, arcname=str(f.relative_to(base_dir)))
+    try:
+        with zipfile.ZipFile(tmp.name, "w", zipfile.ZIP_DEFLATED) as zf:
+            for f in files:
+                # arcname tetap relatif ke root dataset walau di-filter, supaya
+                # ZIP parsial dan ZIP penuh punya struktur folder yang sama.
+                zf.write(f, arcname=str(f.relative_to(base_dir)))
+    except BaseException:
+        try:
+            os.remove(tmp.name)
+        except OSError:
+            pass
+        raise
 
     suffix = "".join(f"_{part}" for part in (tier, source) if part)
     filename = f"{_slugify(info['name'])}{suffix}.zip"

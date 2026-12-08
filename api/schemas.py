@@ -264,14 +264,16 @@ class CreateDatasetRequest(BaseModel):
 
     @model_validator(mode="after")
     def _validate_fusion_strategy(self) -> "CreateDatasetRequest":
-        # Wajib kalau sumbernya >1, harus null kalau cuma 1 (DOCS/INTERFACE.md,
+        # Wajib kalau sumbernya >1 DAN ada sentinel1; harus null kalau cuma 1
+        # sumber atau tanpa sentinel1 (fusi berjangkar S1; DOCS/INTERFACE.md,
         # bagian Validation). Aturan ini tidak bisa jadi CHECK constraint --
         # jumlah sumber ada di tabel lain -- jadi ditegakkan di sini dan lagi
         # di database_client untuk penulis non-API.
         from etl.database_client import _validate_fusion_strategy
 
         self.fusion_strategy = _validate_fusion_strategy(
-            self.fusion_strategy, source_count=len(self.sources)
+            self.fusion_strategy, source_count=len(self.sources),
+            has_sentinel1="sentinel1" in self.sources,
         )
         return self
 

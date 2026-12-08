@@ -919,17 +919,30 @@ function syncWizardSources() {
   renderWizardReview();
 }
 
-// Strategi fusi wajib kalau >1 sumber dan harus null kalau cuma 1
+// Fusi berjangkar Sentinel-1: strategi hanya berlaku kalau >1 sumber DAN
+// sentinel1 ikut dipilih. Tanpa S1 backend menolak strategi apa pun (422),
+// karena dataset seperti itu selesai tanpa satu pun file fusion.
+function fusionApplies() {
+  const keys = enabledSourceKeys();
+  return keys.length > 1 && keys.indexOf('sentinel1') !== -1;
+}
+
+// Strategi fusi wajib kalau fusionApplies() dan harus null selain itu
 // (DOCS/INTERFACE.md, "Validation"). Pilihan yang terlanjur dibuat dikosongkan saat
-// bagiannya disembunyikan, supaya tidak ada nilai tak terlihat yang ikut
-// terkirim.
+// bagiannya disembunyikan/dinonaktifkan, supaya tidak ada nilai tak terlihat
+// yang ikut terkirim. Multi-sumber tanpa S1: bagiannya tetap tampil tapi
+// nonaktif, dengan keterangan kenapa.
 function syncFusionVisibility() {
   const multi = enabledSourceKeys().length > 1;
+  const fusable = fusionApplies();
   $id('fusionGroup').classList.toggle('hidden', !multi);
-  if (!multi) {
-    document.querySelectorAll('input[name="fusionStrategy"]').forEach(r => { r.checked = false; });
-    $id('fusionOutputOnly').checked = false;
-  }
+  $id('fusionNeedsS1').classList.toggle('hidden', !multi || fusable);
+  document.querySelectorAll('input[name="fusionStrategy"]').forEach(r => {
+    r.disabled = !fusable;
+    if (!fusable) r.checked = false;
+  });
+  $id('fusionOutputOnly').disabled = !fusable;
+  if (!fusable) $id('fusionOutputOnly').checked = false;
   syncToleranceVisibility();
 }
 
@@ -975,8 +988,8 @@ function validateWizardStep(step) {
     return null;
   }
   if (step === 3) {
-    if (enabledSourceKeys().length > 1 && !selectedFusionStrategy()) {
-      return 'Choose a fusion strategy (required with more than one source)';
+    if (fusionApplies() && !selectedFusionStrategy()) {
+      return 'Choose a fusion strategy (required with Sentinel-1 and more than one source)';
     }
     return null;
   }
@@ -1032,14 +1045,17 @@ function renderWizardReview() {
   const region = state.regions.find(r => r.region_id === state.selectedRegionId);
   const previews = selectedPreviewOptions();
   const multi = enabledSourceKeys().length > 1;
+  const fusable = fusionApplies();
+  const unused = !multi ? 'not used (1 source)'
+    : (fusable ? 'not selected' : 'not used (needs Sentinel-1)');
   const rows = [
     ['Location', region ? region.name : 'not selected'],
     ['Dates', ($id('fDateStart').value || '-') + ' to ' + ($id('fDateEnd').value || '-')],
     ['Sources', describeSourceSelection(collectSources())],
-    ['Fusion strategy', selectedFusionStrategy() || (multi ? 'not selected' : 'not used (1 source)')],
+    ['Fusion strategy', selectedFusionStrategy() || unused],
     ...(selectedFusionStrategy() === 'FULL_COVERAGE'
       ? [['S1 tolerance', selectedTolerance() + ' days']] : []),
-    ...(multi && $id('fusionOutputOnly').checked
+    ...(fusable && $id('fusionOutputOnly').checked
       ? [['Storage', 'fusion output only (per-satellite files deleted)']] : []),
     ['Preview', previews.length ? previews.join(', ') : 'none'],
   ];
@@ -1130,7 +1146,7 @@ function applyLastConfig(cfg) {
     if (sourceEnableBox(k)) setSourceState(k, true, cfg.sources[k].processing || []);
   });
   syncWizardSources();
-  if (cfg.fusion_strategy && !$id('fusionGroup').classList.contains('hidden')) {
+  if (cfg.fusion_strategy && fusionApplies()) {
     const radio = document.querySelector('input[name="fusionStrategy"][value="' + cfg.fusion_strategy + '"]');
     if (radio) radio.checked = true;
   }
@@ -1275,11 +1291,11 @@ $id('createForm').addEventListener('submit', async (e) => {
     // level pemrosesan (DOCS/INTERFACE.md, "Create Dataset"). `tiers` diturunkan
     // backend dari sini, jadi tidak lagi dikirim frontend.
     sources: collectSources(),
-    fusion_strategy: enabledSourceKeys().length > 1 ? selectedFusionStrategy() : null,
+    fusion_strategy: fusionApplies() ? selectedFusionStrategy() : null,
     // Keduanya hanya bermakna kalau ada fusi: backend menolak
     // fusion_output_only tanpa strategi, karena tanpa stack HDF5 menghapus
     // artefak per-satelit tidak menyisakan output apa pun.
-    fusion_output_only: enabledSourceKeys().length > 1 && $id('fusionOutputOnly').checked,
+    fusion_output_only: fusionApplies() && $id('fusionOutputOnly').checked,
     s1_match_tolerance_days: selectedFusionStrategy() === 'FULL_COVERAGE'
       ? selectedTolerance() : null,
     preview_options: previewOptions,

@@ -35,6 +35,13 @@ _live_scheduler = None
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     global _db_client, _live_scheduler
     auth.log_startup_state()
+    try:
+        from etl import folder_manager as fm
+        removed = fm.cleanup_tmp_downloads()
+        if removed:
+            logger.info("[API] %d sisa ZIP unduhan sementara dihapus", removed)
+    except Exception:
+        logger.exception("[API] gagal membersihkan sisa ZIP unduhan sementara")
     logger.info("[API] startup: initializing DatabaseClient")
     _db_client = DatabaseClient.from_env()
     set_db(_db_client)

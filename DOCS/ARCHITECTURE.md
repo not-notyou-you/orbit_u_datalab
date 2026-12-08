@@ -184,6 +184,8 @@ data/
 │                                        # except a FAILED scene's folder, so its .part can resume next run
 ├── merged/                              # cross-dataset merge output (etl/dataset_merge.py) — sibling of datasets/, not inside it
 │   └── merged_{YYYYMMDD}.h5
+├── _tmp_downloads/                      # dl_*.zip built by GET /api/datasets/{id}/download — deleted after the
+│                                        # response or on failure; leftovers removed at API startup
 └── _job_locks/                          # etl/job_lock.py — one lock file per running job_id (and per Live Area
                                          # cycle, key live-area-{id}), self-releasing
 
