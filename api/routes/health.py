@@ -20,7 +20,7 @@ router = APIRouter()
     summary="Health check",
     description="Returns database connectivity status and connection pool statistics.",
 )
-async def health_check(db: DatabaseClient = Depends(get_db)) -> HealthResponse:
+def health_check(db: DatabaseClient = Depends(get_db)) -> HealthResponse:
     info = db.check_health()
     return HealthResponse(
         status        = "ok" if info.get("connected") else "degraded",

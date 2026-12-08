@@ -1,0 +1,447 @@
+# Models page: Jabodetabek study (water-on-jabodetabek/the_notebook.ipynb, 108 cells).
+# Read by scripts/build_models_content.py. Cell numbers are 0-based notebook
+# indices. The notebook runs Preprocessing (chapter 2) before EDA (chapter 3);
+# the page shows them in the uniform order and keeps the original chapter numbers.
+
+app_url = "https://water-on-jabodetabek.streamlit.app/"
+title.id = "Water on Jabodetabek"
+title.en = "Water on Jabodetabek"
+region.id = "Jabodetabek (106,4–107,2° BT, 5,9–6,7° LS)"
+region.en = "Greater Jakarta (106.4–107.2° E, 5.9–6.7° S)"
+predicts.id = "Peta genangan per piksel (±50 m) pada scene Sentinel-1 berikutnya"
+predicts.en = "Per-pixel flood map (~50 m) at the next Sentinel-1 scene"
+data_note.id = "137 stack fusi HDF5 DataLab, 10 Januari 2023 – 30 Juni 2026; grid 1760 × 1760."
+data_note.en = "137 DataLab fusion HDF5 stacks, 10 January 2023 – 30 June 2026; 1760 × 1760 grid."
+
+[card]
+model = "ContextCNN"
+model_note.id = "CNN spasial-temporal"
+model_note.en = "spatio-temporal CNN"
+metric_label.id = "PR-AUC genangan dinamis (uji)"
+metric_label.en = "Dynamic-flood PR-AUC (test)"
+metric_value = 0.595
+metric_digits = 3
+metric_unit = ""
+metric_sub.id = "CI 95% 0,492–0,680 · persistence 0,163"
+metric_sub.en = "95% CI 0.492–0.680 · persistence 0.163"
+
+# ---------------------------------------------------------------- scrubbing
+# The setup cell prints a tqdm warning that contains the author's conda path.
+drop_lines = ['TqdmWarning']
+
+# ---------------------------------------------------------------- stages
+[[stages]]
+slug = "problem"
+n = 1
+chapters = "Sel judul (tanpa bab khusus)"
+summary.id = """Notebook ini memprediksi **peta genangan per piksel** (sekitar 50 m, grid 1760 × 1760) di Jabodetabek pada scene Sentinel-1 berikutnya, dari data multisensor hasil fusi DataLab. Tugasnya klasifikasi air/non-air per piksel; luas genangan (km²) diturunkan dari peta prediksi sehingga model juga dinilai sebagai regresi luas.
+
+Empat model dengan kompleksitas bertingkat dibandingkan secara adil: Persistence, Random Forest, ContextCNN, dan Temporal Transformer. Metrik utamanya **PR-AUC pada piksel dinamis** (bukan air permanen), karena peringatan dini perlu menebak genangan yang berubah, bukan air yang selalu ada."""
+summary.en = """This notebook predicts a **per-pixel flood map** (about 50 m, 1760 × 1760 grid) for Greater Jakarta at the next Sentinel-1 scene, from DataLab's fused multi-sensor data. The task is water/non-water classification per pixel; flooded area (km²) is derived from the predicted map, so the models are also scored as area regression.
+
+Four models of increasing complexity are compared fairly: Persistence, Random Forest, ContextCNN and a Temporal Transformer. The primary metric is **PR-AUC on dynamic pixels** (not permanent water), because early warning needs to anticipate water that changes, not water that is always there."""
+points = [
+  { id = "Notebook tidak punya bab Pemahaman Masalah tersendiri; isi tahap ini diambil dari sel judul (sel 0) dan README aplikasi.", en = "The notebook has no separate problem-understanding chapter; this stage comes from the title cell (cell 0) and the app's README." },
+  { id = "Prinsip komparasi: informasi masukan setara, pool validasi identik, dan data uji tidak dipakai untuk keputusan apa pun", en = "Comparison rules: equivalent input information, an identical validation pool, and test data never used for any decision" },
+  { id = "Label air berasal dari ambang backscatter VV Sentinel-1 (−15 dB), bukan pengukuran lapangan", en = "Water labels come from a Sentinel-1 VV backscatter threshold (−15 dB), not field measurements" },
+]
+[[stages.blocks]]
+cells = "0"
+merge = true
+anchor = "0"
+chapter = ""
+title = "Sel judul: tujuan, model, dan prinsip komparasi"
+
+[[stages]]
+slug = "data"
+n = 2
+chapters = "Bab 3.1–3.11"
+summary.id = """Genangan hanya **1,94% piksel** di data latih, sehingga akurasi menyesatkan dan PR-AUC dipakai sebagai metrik utama. Luas genangan tidak punya tren jangka panjang (p = 0,59), stasioner, dan musimannya sedang (kekuatan 0,50); bulan berisiko tinggi adalah Januari, Februari, dan September.
+
+Hujan 7 hari berkorelasi dengan luas genangan (Spearman 0,355). Sebelum pemodelan, fitur paling berpengaruh adalah frekuensi historis genangan, genangan scene sebelumnya, dan backscatter VV sebelumnya. Studi kasus pesisir Jakarta Utara (Kelapa Gading – Cilincing) mencatat 14 kejadian di atas kuantil 90%."""
+summary.en = """Water covers only **1.94% of pixels** in the training data, so accuracy is misleading and PR-AUC is the primary metric. Flooded area has no long-term trend (p = 0.59), is stationary and moderately seasonal (strength 0.50); the high-risk months are January, February and September.
+
+7-day rainfall correlates with flooded area (Spearman 0.355). Before modelling, the most influential features are historical flood frequency, the previous scene's water and the previous VV backscatter. A case study of North Jakarta's coast (Kelapa Gading – Cilincing) records 14 events above the 90th percentile."""
+[[stages.blocks]]
+cells = "23-45"
+
+[[stages]]
+slug = "prep"
+n = 3
+chapters = "Bab 2.1–2.7 (+ Bab 1 Setup)"
+summary.id = """Di notebook, bab ini muncul **sebelum** EDA (Bab 2), karena EDA memakai fitur dan pembagian data yang dibuat di sini.
+
+- Raster diturunkan ke grid 1760 × 1760 (±50 m; 6.513 km² daratan); label air dari ambang VV Sentinel-1.
+- 13 fitur per piksel: genangan scene sebelumnya dan tetangganya, frekuensi historis, VV sebelumnya, hujan GPM, MODIS, jarak dari pantai, jeda hari. Radar scene target tidak pernah dipakai.
+- Pembagian kronologis: 108 scene target latih (Jan 2023 – Des 2025), 14 validasi, 14 uji (19 Mar – 30 Jun 2026).
+- Model deep learning menerima jendela 4 scene × 12 kanal, dengan kanal SAR scene target dikosongkan."""
+summary.en = """In the notebook this chapter comes **before** EDA (chapter 2), because EDA uses the features and split built here.
+
+- Rasters are downsampled to a 1760 × 1760 grid (~50 m; 6,513 km² of land); water labels come from a Sentinel-1 VV threshold.
+- 13 features per pixel: previous scene's water and its neighbourhood, historical frequency, previous VV, GPM rainfall, MODIS, distance to coast, day gap. The target scene's radar is never used.
+- Chronological split: 108 training target scenes (Jan 2023 – Dec 2025), 14 validation, 14 test (19 Mar – 30 Jun 2026).
+- Deep learning models see a window of 4 scenes × 12 channels, with the target scene's SAR channels blanked."""
+[[stages.blocks]]
+cells = "8-22"
+[[stages.blocks]]
+cells = "1-7"
+merge = true
+aux = true
+anchor = "1"
+chapter = "1"
+title = "Setup notebook: pustaka, konstanta, seed, dan device"
+
+[[stages]]
+slug = "modeling"
+n = 4
+chapters = "Bab 4.1–4.8"
+summary.id = """Empat model divalidasi pada **pool yang sama**: 36 juta piksel dari 14 scene validasi. Random Forest dituning dengan `RandomizedSearchCV` (GroupKFold per scene). ContextCNN dan Transformer berbagi infrastruktur: patch acak dengan oversampling air, loss BCE berbobot + Dice, AdamW + OneCycleLR selama 40 epoch, dan checkpoint dipilih dari PR-AUC validasi.
+
+Di validasi, ContextCNN terbaik (PR-AUC 0,732), disusul Transformer (0,712) dan Random Forest (0,653). Keputusan akhir baru diambil di tahap Evaluasi. Pilih kartu model untuk detailnya."""
+summary.en = """All four models are validated on **the same pool**: 36 million pixels from 14 validation scenes. Random Forest is tuned with `RandomizedSearchCV` (GroupKFold by scene). ContextCNN and the Transformer share infrastructure: random patches with water oversampling, weighted BCE + Dice loss, AdamW + OneCycleLR for 40 epochs, and checkpoints chosen by validation PR-AUC.
+
+On validation, ContextCNN is best (PR-AUC 0.732), then the Transformer (0.712) and Random Forest (0.653). The final decision is made in the Evaluation stage. Pick a model card for details."""
+[[stages.blocks]]
+cells = "46-62"
+
+[[stages]]
+slug = "evaluation"
+n = 5
+chapters = "Bab 5.1–5.10"
+summary.id = """Pada 14 scene uji, Transformer punya PR-AUC dinamis tertinggi (0,606), disusul ContextCNN (0,595), Random Forest (0,558), dan Persistence (0,163). Selisih Transformer terhadap ContextCNN (+0,010, CI [−0,038; +0,087]) dan terhadap Random Forest tidak signifikan, sehingga ketiganya **setara**. Ketiganya juga unggul signifikan atas persistence dan tidak overfit.
+
+Aturan keputusan yang ditetapkan sebelum melihat data uji memilih model setara yang **tercepat**: ContextCNN, 19,5 detik untuk 14 scene, dibanding 115,7 detik untuk Transformer."""
+summary.en = """On 14 test scenes, the Transformer has the highest dynamic PR-AUC (0.606), followed by ContextCNN (0.595), Random Forest (0.558) and Persistence (0.163). The Transformer's lead over ContextCNN (+0.010, CI [−0.038; +0.087]) and over Random Forest is not significant, so the three are **equivalent**. All three also beat persistence significantly and do not overfit.
+
+The decision rule, fixed before looking at test data, picks the **fastest** equivalent model: ContextCNN, 19.5 s for 14 scenes versus 115.7 s for the Transformer."""
+[[stages.blocks]]
+cells = "63-87"
+
+[[stages]]
+slug = "deployment"
+n = 6
+chapters = "Bab 6–7"
+summary.id = """Bab 6 mengekspor ContextCNN sebagai TorchScript beserta riwayat 3 scene terakhir, kondisi awal, dan metadata, lalu membuktikan bahwa pipeline aplikasi memberi hasil yang sama persis dengan evaluasi (43 pemeriksaan lulus). Bab 7 menambahkan klimatologi bulanan, prediksi berantai untuk tanggal jauh, uji mundur, dan galeri akurasi.
+
+Di aplikasi **Water on Jabodetabek**, hujan memakai rata-rata bulanan. Uji mundur dengan cara itu memberi F1 0,75 pada langkah 1 dan 0,71 pada langkah 8 (sekitar 2 bulan), tetap di atas persistence."""
+summary.en = """Chapter 6 exports ContextCNN as TorchScript with the last 3 scenes of history, an initial state and metadata, then proves the app's pipeline reproduces the evaluation exactly (43 checks passed). Chapter 7 adds a monthly climatology, chained prediction for distant dates, a backtest and an accuracy gallery.
+
+In the **Water on Jabodetabek** app, rainfall uses monthly means. Backtested that way, F1 is 0.75 at step 1 and 0.71 at step 8 (about 2 months), still above persistence."""
+points = [
+  { id = "Satu langkah prediksi sekitar 12 detik di CPU; tanggal jauh dirantai beberapa langkah", en = "One prediction step takes about 12 s on CPU; distant dates are chained over several steps" },
+  { id = "Lebih dari 8 langkah (±2 bulan) belum pernah diuji dan ditandai \"Belum teruji\" di aplikasi", en = "More than 8 steps (~2 months) has never been tested and is flagged \"Not yet tested\" in the app" },
+]
+[[stages.blocks]]
+cells = "88-99"
+split_code = '^# (?P<title>ekspor_(?P<n>\d+)_\w+)'
+chapter = "6"
+[stages.blocks.title_override]
+"6-0" = "Persiapan ekspor"
+"6-1" = "Ekspor model TorchScript"
+"6-2" = "Frame riwayat 3 scene terakhir"
+"6-3" = "Kondisi awal"
+"6-4" = "Metadata (meta.json)"
+"6-5" = "Pipeline aplikasi"
+"6-6" = "Uji kesetaraan dengan evaluasi"
+"6-7" = "Kinerja inferensi di CPU"
+"6-8" = "Skenario verifikasi (verify.json)"
+"6-9" = "Validasi artefak terhadap kontrak"
+"6-10" = "Normalisasi MODIS"
+[[stages.blocks]]
+cells = "100-105"
+split_code = '^# (?P<title>ekspor_(?P<n>\d+)_\w+)'
+chapter = "7"
+[stages.blocks.title_override]
+"7-11" = "Klimatologi bulanan (kondisi normal)"
+"7-12" = "Fungsi prediksi berantai"
+"7-13" = "Uji mundur prediksi berantai"
+"7-14" = "Galeri akurasi"
+"7-15" = "Validasi artefak versi 3"
+
+# ---------------------------------------------------------------- results
+[results]
+primary = "pr_auc_dyn"
+period.id = "14 scene uji, 19 Maret – 30 Juni 2026 (Bab 5.5, output sel 75)"
+period.en = "14 test scenes, 19 March – 30 June 2026 (chapter 5.5, cell 75 output)"
+ci_note.id = "Garis tipis: selang kepercayaan 95% dari paired block bootstrap spasial (Bab 5.4)."
+ci_note.en = "Thin line: 95% confidence interval from a paired spatial block bootstrap (chapter 5.4)."
+[[results.columns]]
+key = "pr_auc_dyn"
+label.id = "PR-AUC dinamis"
+label.en = "Dynamic PR-AUC"
+better = "high"
+digits = 3
+[[results.columns]]
+key = "pr_auc"
+label = "PR-AUC"
+better = "high"
+digits = 3
+[[results.columns]]
+key = "f1"
+label = "F1"
+better = "high"
+digits = 3
+[[results.columns]]
+key = "recall_new"
+label.id = "Recall genangan baru"
+label.en = "New-flood recall"
+better = "high"
+digits = 3
+[[results.columns]]
+key = "infer_s"
+label.id = "Inferensi (s)"
+label.en = "Inference (s)"
+better = "low"
+digits = 1
+
+[[results.rows]]
+model = "Persistence"
+slug = "persistence"
+kind = "baseline"
+pr_auc_dyn = 0.163
+pr_auc = 0.417
+f1 = 0.640
+recall_new = 0.0
+infer_s = 0.09
+ci = [0.105, 0.227]
+[[results.rows]]
+model = "Random Forest"
+slug = "rf"
+kind = "conventional"
+pr_auc_dyn = 0.558
+pr_auc = 0.828
+f1 = 0.729
+recall_new = 0.637
+infer_s = 30.2
+ci = [0.486, 0.629]
+[[results.rows]]
+model = "ContextCNN"
+slug = "contextcnn"
+kind = "dl"
+pr_auc_dyn = 0.595
+pr_auc = 0.840
+f1 = 0.755
+recall_new = 0.538
+infer_s = 19.5
+ci = [0.492, 0.680]
+deployed = true
+[[results.rows]]
+model = "Transformer"
+slug = "transformer"
+kind = "dl"
+pr_auc_dyn = 0.606
+pr_auc = 0.842
+f1 = 0.755
+recall_new = 0.571
+infer_s = 115.7
+ci = [0.517, 0.686]
+
+[[significance]]
+id = "Transformer vs ContextCNN: selisih PR-AUC dinamis +0,010, CI 95% [−0,038; +0,087], tidak signifikan."
+en = "Transformer vs ContextCNN: dynamic PR-AUC difference +0.010, 95% CI [−0.038; +0.087], not significant."
+[[significance]]
+id = "Transformer vs Random Forest: +0,047, CI 95% [−0,008; +0,107], tidak signifikan."
+en = "Transformer vs Random Forest: +0.047, 95% CI [−0.008; +0.107], not significant."
+[[significance]]
+id = "Random Forest, ContextCNN, dan Transformer masing-masing unggul signifikan atas persistence (+0,40 sampai +0,44; batas bawah CI > 0)."
+en = "Random Forest, ContextCNN and Transformer each beat persistence significantly (+0.40 to +0.44; lower CI bound > 0)."
+[[significance]]
+id = "Diagnosis fit: ketiga model kandidat good fit (tidak overfit maupun underfit)."
+en = "Fit diagnosis: all three candidate models are a good fit (neither overfit nor underfit)."
+
+[decision]
+id = """**Model terpilih: ContextCNN.** Transformer, ContextCNN, dan Random Forest setara secara statistik pada metrik utama dan sama-sama layak deploy. Aturan yang ditetapkan sebelum melihat data uji memilih yang inferensinya tercepat: ContextCNN, sekitar 6 kali lebih cepat daripada Transformer.
+
+**Keterbatasan penting:** untuk **total luas genangan per scene**, R² ContextCNN −1,52, lebih buruk daripada persistence (−0,37). Model ini kuat untuk menunjukkan **lokasi** genangan, tetapi lemah untuk **total luasnya**. Sekitar 84% piksel genangan yang terlewat adalah genangan baru."""
+en = """**Selected model: ContextCNN.** Transformer, ContextCNN and Random Forest are statistically equivalent on the primary metric and all fit for deployment. The rule fixed before looking at test data picks the fastest at inference: ContextCNN, about 6 times faster than the Transformer.
+
+**Key limitation:** for **total flooded area per scene**, ContextCNN's R² is −1.52, worse than persistence (−0.37). The model is strong at showing **where** water is but weak at **how much** in total. About 84% of the missed flood pixels are new floods."""
+
+# ---------------------------------------------------------------- models
+[[models]]
+slug = "persistence"
+name = "Persistence"
+kind = "baseline"
+card.id = "Peta genangan scene berikutnya = peta scene sebelumnya."
+card.en = "Next scene's flood map = the previous scene's map."
+rows = ["Persistence"]
+
+[models.steps.concept]
+text.id = "Prediksi genangan scene target sama dengan genangan scene sebelumnya; celah data diisi frekuensi historis. Tidak ada parameter yang dilatih dan ambangnya tetap 0,5, agar baseline benar-benar naif."
+text.en = "The predicted water of the target scene equals the previous scene's water; data gaps are filled with historical frequency. Nothing is trained and the threshold stays at 0.5, so the baseline is truly naive."
+cells = [{ cell = 49 }]
+[models.steps.input]
+text.id = "Hanya peta air scene sebelumnya dan frekuensi historis genangan untuk mengisi celah."
+text.en = "Only the previous scene's water map, plus historical flood frequency to fill gaps."
+[models.steps.architecture]
+text.id = "Tanpa parameter terlatih; ambang keputusan tetap 0,5 (tidak dioptimasi)."
+text.en = "No trained parameters; decision threshold fixed at 0.5 (not optimised)."
+[models.steps.training]
+text.id = "Tidak ada pelatihan. Sel ini juga membentuk **pool validasi** yang dipakai identik oleh semua model: 36.076.842 piksel dari 14 scene, 2,44% positif. PR-AUC validasi 0,245."
+text.en = "No training. This cell also builds the **validation pool** used identically by every model: 36,076,842 pixels from 14 scenes, 2.44% positive. Validation PR-AUC 0.245."
+cells = [{ cell = 50 }]
+[models.steps.results]
+text.id = """PR-AUC dinamis 0,163, PR-AUC semua piksel 0,417, F1 0,640. Recall genangan baru 0 karena menurut definisinya persistence tidak pernah memprediksi air di tempat yang sebelumnya kering.
+
+Untuk **total luas per scene**, persistence justru paling akurat (MAE 17,7 km², R² −0,37), karena luas genangan antarscene berubah sedikit."""
+text.en = """Dynamic PR-AUC 0.163, all-pixel PR-AUC 0.417, F1 0.640. New-flood recall is 0 because, by definition, persistence never predicts water where it was dry before.
+
+For **total area per scene**, persistence is actually the most accurate (MAE 17.7 km², R² −0.37), because flooded area changes little between scenes."""
+cells = [{ cell = 67, out = [3] }, { cell = 71 }]
+[models.steps.tradeoffs]
+text.id = """**Kelebihan:** instan (0,09 detik untuk 14 scene), tanpa pelatihan, dan sulit dikalahkan untuk total luas.
+
+**Keterbatasan:** tidak berguna untuk peringatan dini karena tidak pernah menebak genangan baru, dan selalu terlambat satu scene saat air surut."""
+text.en = """**Strengths:** instant (0.09 s for 14 scenes), no training, and hard to beat on total area.
+
+**Limitations:** useless for early warning because it never anticipates new floods, and it is always one scene late when water recedes."""
+
+[[models]]
+slug = "rf"
+name = "Random Forest"
+kind = "conventional"
+card.id = "Ansambel pohon pada 13 fitur per piksel; recall genangan baru tertinggi."
+card.en = "Tree ensemble on 13 per-pixel features; highest new-flood recall."
+rows = ["Random Forest"]
+
+[models.steps.concept]
+text.id = "Random Forest dipilih sebagai model konvensional karena menangani hubungan non-linear antarfitur tabular, tahan terhadap perbedaan skala fitur, dan mudah ditafsirkan lewat feature importance. Setiap piksel diperlakukan sebagai satu baris tabel."
+text.en = "Random Forest is the conventional model because it handles non-linear relations between tabular features, is robust to feature scale and is easy to interpret through feature importance. Each pixel is one table row."
+cells = [{ cell = 51 }]
+[models.steps.input]
+text.id = "13 fitur per piksel: `prev_water`, `prev_water_nbr`, `hist_freq`, `prev_vv_db`, `rf24`, `rf72`, `rf7d`, `d_rf7d`, `ndvi`, `ndwi`, `ndwi_valid`, `land_dist`, `gap_days`. Data latih berupa sampel 40.000 piksel per scene (4,32 juta baris, 1,94% positif)."
+text.en = "13 features per pixel: `prev_water`, `prev_water_nbr`, `hist_freq`, `prev_vv_db`, `rf24`, `rf72`, `rf7d`, `d_rf7d`, `ndvi`, `ndwi`, `ndwi_valid`, `land_dist`, `gap_days`. Training uses 40,000 sampled pixels per scene (4.32 million rows, 1.94% positive)."
+cells = [{ cell = 15 }, { cell = 16 }, { cell = 19 }, { cell = 20 }]
+[models.steps.architecture]
+facts = [
+  { label = "n_estimators", value = "250" },
+  { label = "max_depth", value = "16" },
+  { label = "min_samples_leaf", value = "20" },
+  { label = "max_features", value = "0.5" },
+  { label = "max_samples", value = "0.3" },
+  { label.id = "Ambang keputusan", label.en = "Decision threshold", value = "0.801" },
+  { label.id = "Jumlah node pohon", label.en = "Total tree nodes", value = 1162260 },
+]
+[models.steps.training]
+text.id = "`RandomizedSearchCV` 12 kandidat dengan GroupKFold per scene (agar piksel satu scene tidak terpecah ke fold berbeda) dan skor PR-AUC: CV PR-AUC terbaik 0,799. Ambang keputusan 0,801 dipilih dari F1 maksimum di pool validasi. Pelatihan 229 detik; PR-AUC validasi 0,653."
+text.en = "`RandomizedSearchCV` over 12 candidates with GroupKFold by scene (so one scene's pixels never span folds) and PR-AUC scoring: best CV PR-AUC 0.799. The 0.801 decision threshold maximises F1 on the validation pool. Training takes 229 s; validation PR-AUC 0.653."
+cells = [{ cell = 52 }]
+[models.steps.results]
+text.id = """PR-AUC dinamis 0,558 (CI 95%: 0,486–0,629), PR-AUC 0,828, F1 0,729, dan **recall genangan baru 0,637, tertinggi** dari semua model. Setara secara statistik dengan Transformer (selisih +0,047, CI [−0,008; +0,107]); good fit.
+
+Untuk total luas per scene paling lemah: MAE 40,7 km², R² −3,79, karena cenderung memprediksi genangan terlalu luas."""
+text.en = """Dynamic PR-AUC 0.558 (95% CI: 0.486–0.629), PR-AUC 0.828, F1 0.729, and **new-flood recall 0.637, the highest** of all models. Statistically equivalent to the Transformer (difference +0.047, CI [−0.008; +0.107]); good fit.
+
+Weakest on total area per scene: MAE 40.7 km², R² −3.79, because it tends to over-predict water."""
+cells = [{ cell = 67, out = [3] }, { cell = 69 }, { cell = 73 }, { cell = 75, out = [1, 5] }]
+[models.steps.tradeoffs]
+text.id = """**Kelebihan:** paling sering menangkap genangan baru dan semua piksel air (recall 0,849); feature importance mudah dibaca (`hist_freq`, `prev_vv_db`, `prev_water_nbr` teratas).
+
+**Keterbatasan:** presisi terendah (0,639), sehingga banyak alarm palsu dan bias luas sekitar +40,7 km² per scene. File modelnya ±91 MB, dibanding ±1,1 MB untuk ContextCNN, dan inferensinya lebih lambat (30,2 detik)."""
+text.en = """**Strengths:** catches the most new floods and water pixels overall (recall 0.849); feature importance is easy to read (`hist_freq`, `prev_vv_db`, `prev_water_nbr` on top).
+
+**Limitations:** lowest precision (0.639), so many false alarms and an area bias of about +40.7 km² per scene. The model file is ~91 MB versus ~1.1 MB for ContextCNN, and inference is slower (30.2 s)."""
+cells = [{ cell = 71 }]
+
+[[models]]
+slug = "contextcnn"
+name = "ContextCNN"
+kind = "dl"
+deployed = true
+card.id = "CNN residual berdilatasi atas jendela 4 scene; setara terbaik dan tercepat, dipakai aplikasi."
+card.en = "Dilated residual CNN over a 4-scene window; tied best and fastest, used by the app."
+rows = ["ContextCNN"]
+shared.id = "ContextCNN dan Transformer memakai infrastruktur deep learning yang sama (Bab 4.4) dan grafik log training yang sama (Bab 4.7)."
+shared.en = "ContextCNN and the Transformer share the same deep learning infrastructure (chapter 4.4) and training-log figure (chapter 4.7)."
+
+[models.steps.concept]
+text.id = "Jendela 4 scene ditumpuk pada dimensi kanal, sehingga filter konvolusi pertama langsung membandingkan kondisi antarwaktu. Konteks spasial diperluas dengan blok residual berdilatasi (1 sampai 16) tanpa downsampling, sehingga setiap piksel keluaran \"melihat\" lingkungan sekitar 4 km. Keluarannya peta probabilitas genangan beresolusi penuh."
+text.en = "The 4-scene window is stacked along the channel axis, so the first convolution compares conditions across time directly. Spatial context grows through dilated residual blocks (1 to 16) without downsampling, so every output pixel \"sees\" about 4 km around it. The output is a full-resolution flood probability map."
+cells = [{ cell = 55 }]
+[models.steps.input]
+text.id = "Tensor 4 scene × 12 kanal: `water`, `water_valid`, `vv_db`, `rf24`, `rf72`, `rf7d`, `ndvi`, `ndwi`, `ndwi_valid`, `land_dist`, `gap_days`, `hist_freq`. Pada scene target, kanal SAR (air, validitas, VV) dikosongkan; kanal `hist_freq` menyamakan informasi dengan Random Forest."
+text.en = "A tensor of 4 scenes × 12 channels: `water`, `water_valid`, `vv_db`, `rf24`, `rf72`, `rf7d`, `ndvi`, `ndwi`, `ndwi_valid`, `land_dist`, `gap_days`, `hist_freq`. On the target scene the SAR channels (water, validity, VV) are blanked; `hist_freq` gives it the same information as Random Forest."
+cells = [{ cell = 21 }, { cell = 22 }]
+[models.steps.architecture]
+text.id = "Stem konvolusi 3×3 (48 kanal) → 6 blok residual berdilatasi (1, 2, 4, 8, 16, 1) dengan BatchNorm, GELU, dan Dropout2d → konvolusi 1×1 menjadi logit per piksel."
+text.en = "3×3 convolution stem (48 channels) → 6 dilated residual blocks (1, 2, 4, 8, 16, 1) with BatchNorm, GELU and Dropout2d → 1×1 convolution to a per-pixel logit."
+facts = [
+  { label.id = "Kanal", label.en = "Channels", value = "48" },
+  { label.id = "Dilatasi", label.en = "Dilations", value = "1, 2, 4, 8, 16, 1" },
+  { label = "Dropout", value = "0.1" },
+  { label.id = "Receptive field", label.en = "Receptive field", value = "79 px (~4 km)" },
+  { label.id = "Ambang keputusan", label.en = "Decision threshold", value = "0.880" },
+  { label.id = "Parameter", label.en = "Parameters", value = 271489 },
+]
+cells = [{ cell = 56, out = [] }]
+[models.steps.training]
+text.id = """Patch acak 64 × 64 dengan peluang 60% berisi air dan augmentasi flip; loss BCE berbobot + Dice hanya pada piksel valid; AdamW + OneCycleLR (puncak 2·10⁻³) dijalankan penuh 40 epoch × 80 langkah tanpa early stopping. Validasi pada seluruh scene validasi setiap 2 epoch.
+
+Checkpoint terbaik di epoch 18 dari 40 (PR-AUC validasi 0,732); pelatihan sekitar 20 menit."""
+text.en = """Random 64 × 64 patches with a 60% chance of containing water and flip augmentation; weighted BCE + Dice loss on valid pixels only; AdamW + OneCycleLR (peak 2·10⁻³) run in full for 40 epochs × 80 steps, no early stopping. Validation on all validation scenes every 2 epochs.
+
+Best checkpoint at epoch 18 of 40 (validation PR-AUC 0.732); training takes about 20 minutes."""
+cells = [{ cell = 53 }, { cell = 54 }, { cell = 56 }, { cell = 59 }, { cell = 60 }]
+[models.steps.results]
+text.id = """PR-AUC dinamis **0,595** (CI 95%: 0,492–0,680), PR-AUC 0,840, F1 0,755, recall 0,80, presisi 0,71, recall genangan baru 0,538. Selisihnya dengan Transformer (+0,010) tidak signifikan; unggul signifikan atas persistence (+0,433). Good fit: PR-AUC latih 0,666, validasi 0,732, uji 0,840.
+
+Luas per sel grid cukup baik (R² 0,851), tetapi **total luas per scene** buruk (R² −1,52)."""
+text.en = """Dynamic PR-AUC **0.595** (95% CI: 0.492–0.680), PR-AUC 0.840, F1 0.755, recall 0.80, precision 0.71, new-flood recall 0.538. Its gap to the Transformer (+0.010) is not significant; significantly better than persistence (+0.433). Good fit: PR-AUC 0.666 train, 0.732 validation, 0.840 test.
+
+Area per grid cell is good (R² 0.851), but **total area per scene** is poor (R² −1.52)."""
+cells = [{ cell = 67, out = [3] }, { cell = 69 }, { cell = 73 }, { cell = 75, out = [1, 5, 7] }, { cell = 85 }]
+[models.steps.tradeoffs]
+text.id = """**Kelebihan:** presisi tertinggi di antara kandidat (0,713), inferensi tercepat di antara model deep learning (19,5 detik untuk 14 scene; sekitar 12 detik per langkah di CPU aplikasi), dan file model kecil (±1,1 MB).
+
+**Keterbatasan:** sekitar 84% piksel genangan yang terlewat adalah genangan baru, dan 52% alarm palsunya adalah air yang sudah surut. Total luas per scene cenderung kelebihan sekitar 15 km². Scene terburuk 27 Maret 2026 (F1 0,652)."""
+text.en = """**Strengths:** highest precision among the candidates (0.713), fastest deep learning inference (19.5 s for 14 scenes; about 12 s per step on the app's CPU) and a small model file (~1.1 MB).
+
+**Limitations:** about 84% of missed flood pixels are new floods, and 52% of false alarms are water that has already receded. Total area per scene runs about 15 km² high. Worst scene: 27 March 2026 (F1 0.652)."""
+cells = [{ cell = 80 }, { cell = 81 }, { cell = 82 }, { cell = 83 }]
+
+[[models]]
+slug = "transformer"
+name = "Transformer"
+kind = "dl"
+card.id = "Self-attention temporal per piksel; skor tertinggi, tetapi inferensi 6× lebih lambat."
+card.en = "Per-pixel temporal self-attention; top scores, but 6× slower inference."
+rows = ["Transformer"]
+shared.id = "ContextCNN dan Transformer memakai infrastruktur deep learning yang sama (Bab 4.4) dan grafik log training yang sama (Bab 4.7)."
+shared.en = "ContextCNN and the Transformer share the same deep learning infrastructure (chapter 4.4) and training-log figure (chapter 4.7)."
+
+[models.steps.concept]
+text.id = "Setiap piksel diperlakukan sebagai deret 4 token waktu. Self-attention memungkinkan setiap head memberi bobot berbeda pada scene dekat atau jauh, sehingga model dapat menangkap beberapa skala waktu sekaligus. Ini model paling kompleks dalam perbandingan."
+text.en = "Each pixel is treated as a sequence of 4 time tokens. Self-attention lets each head weight recent or older scenes differently, capturing several time scales at once. It is the most complex model in the comparison."
+cells = [{ cell = 57 }]
+[models.steps.input]
+text.id = "Sama dengan ContextCNN: 4 scene × 12 kanal, dengan kanal SAR scene target dikosongkan. Jeda hari aktual masuk lewat kanal `gap_days`."
+text.en = "Same as ContextCNN: 4 scenes × 12 channels with the target scene's SAR channels blanked. The actual day gap enters through the `gap_days` channel."
+cells = [{ cell = 21 }, { cell = 22 }]
+[models.steps.architecture]
+text.id = "Embedding per frame (konvolusi 3×3 lalu 1×1, sedikit konteks spasial lokal) → positional encoding sinusoidal + token `[CLS]` → 2 lapis encoder pre-norm dengan 4 head → representasi `[CLS]` dipetakan ke logit per piksel."
+text.en = "Per-frame embedding (3×3 then 1×1 convolution, a little local spatial context) → sinusoidal positional encoding + a `[CLS]` token → 2 pre-norm encoder layers with 4 heads → the `[CLS]` representation mapped to a per-pixel logit."
+facts = [
+  { label.id = "Dimensi", label.en = "Dimension", value = "64" },
+  { label = "Head", value = "4" },
+  { label.id = "Lapis encoder", label.en = "Encoder layers", value = "2" },
+  { label = "MLP ratio", value = "2" },
+  { label = "Dropout", value = "0.1" },
+  { label.id = "Ambang keputusan", label.en = "Decision threshold", value = "0.909" },
+  { label.id = "Parameter", label.en = "Parameters", value = 80385 },
+]
+cells = [{ cell = 58, out = [] }]
+[models.steps.training]
+text.id = "Infrastruktur dan jadwal sama dengan ContextCNN (40 epoch OneCycleLR, validasi setiap 2 epoch). Checkpoint terbaik di epoch 34 dari 40 (PR-AUC validasi 0,712). Pelatihan sekitar 72 menit, 3,6 kali lebih lama daripada ContextCNN."
+text.en = "Same infrastructure and schedule as ContextCNN (40 epochs of OneCycleLR, validation every 2 epochs). Best checkpoint at epoch 34 of 40 (validation PR-AUC 0.712). Training takes about 72 minutes, 3.6 times longer than ContextCNN."
+cells = [{ cell = 53 }, { cell = 54 }, { cell = 58 }, { cell = 59 }, { cell = 60 }]
+[models.steps.results]
+text.id = "PR-AUC dinamis **0,606** (CI 95%: 0,517–0,686), tertinggi; PR-AUC 0,842, F1 0,755, recall genangan baru 0,571. Model ini menjadi `TOP` dalam aturan keputusan, tetapi keunggulannya atas ContextCNN (+0,010) dan Random Forest (+0,047) tidak signifikan. Good fit. Total luas per scene: R² −1,68."
+text.en = "Dynamic PR-AUC **0.606** (95% CI: 0.517–0.686), the highest; PR-AUC 0.842, F1 0.755, new-flood recall 0.571. It is the `TOP` model in the decision rule, but its lead over ContextCNN (+0.010) and Random Forest (+0.047) is not significant. Good fit. Total area per scene: R² −1.68."
+cells = [{ cell = 67, out = [3] }, { cell = 69 }, { cell = 73 }, { cell = 75, out = [1, 5] }]
+[models.steps.tradeoffs]
+text.id = """**Kelebihan:** skor tertinggi di hampir semua metrik klasifikasi dengan parameter paling sedikit di antara model deep learning (80.385).
+
+**Keterbatasan:** attention dihitung untuk setiap piksel, sehingga inferensinya paling lambat (115,7 detik untuk 14 scene, sekitar 6 kali ContextCNN) dan pelatihannya paling lama. Untuk selisih akurasi yang tidak signifikan, biaya itu tidak sebanding, sehingga model ini tidak dipilih untuk aplikasi."""
+text.en = """**Strengths:** top score on almost every classification metric with the fewest deep learning parameters (80,385).
+
+**Limitations:** attention runs for every pixel, so inference is the slowest (115.7 s for 14 scenes, about 6 times ContextCNN) and training the longest. For an accuracy gap that is not significant, that cost is not worth it, so the app does not use it."""

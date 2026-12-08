@@ -1,116 +1,343 @@
-<!-- web/index.html — Home (landing page). Uses the same style.css & navbar as the
-     app (web/app.html) so both look consistent. -->
 <!doctype html>
+<!-- web/index.html — Home (landing page). Shares style.css (navbar, glass panels,
+     buttons) with the app (web/app.html); page-specific layout lives in
+     landing.css and behaviour in landing.js. Copy is English in the markup (the
+     indexed default); landing.js swaps in Indonesian when that is chosen. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Orbit-U · Satellite Data Platform</title>
-<meta name="description" content="Build ML-ready multi-satellite datasets (Sentinel-1, MODIS, GPM) with every processing step configurable and traceable.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Orbit-U · Multi-Satellite Data Platform</title>
+<meta name="description" content="Orbit-U builds ML-ready flood datasets by fusing Sentinel-1 radar, MODIS optical and GPM rainfall data, with every processing step configurable and traceable.">
+<meta name="theme-color" content="#0A0E1A">
+<meta name="color-scheme" content="dark">
+
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Orbit-U">
+<meta property="og:title" content="Orbit-U · Three satellites. One ML-ready dataset.">
+<meta property="og:description" content="Download, clean, quality-check and fuse Sentinel-1, MODIS and GPM data into one ML-ready file per date, with full provenance.">
+<meta property="og:image" content="assets/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+
+<link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png">
 <link rel="icon" type="image/webp" href="logo.webp">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+<link rel="manifest" href="site.webmanifest">
+
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-<link rel="stylesheet" href="style.css?v=ux1">
-<link rel="stylesheet" href="landing.css?v=ux1">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="style.css?v=lp43">
+<link rel="stylesheet" href="landing.css?v=lp41">
+
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "Orbit-U",
+  "applicationCategory": "ScientificApplication",
+  "operatingSystem": "Web",
+  "description": "Platform that fuses Sentinel-1, MODIS and GPM satellite data into ML-ready flood datasets with full provenance."
+}
+</script>
 </head>
 <body class="landing">
+<a class="lp-skip" href="#main" data-i18n="skip">Skip to content</a>
 
-<div id="bgMap"></div>
-<div id="bgOverlay"></div>
-
-<div class="floatnav-zone" id="floatNavZone">
-  <nav class="floatnav" id="floatNav" tabindex="0">
-    <div class="floatnav-brand">
-      <img class="brand-mark" src="logo.webp" alt="Orbit-U">
-      <div class="brand-text">
+<div class="floatnav-zone">
+  <nav class="floatnav expanded" aria-label="Main">
+    <a class="floatnav-brand" href="./" aria-label="Orbit-U home">
+      <img class="brand-mark" src="logo.webp" alt="" width="32" height="32">
+      <span class="brand-text">
         <span class="brand-name">ORBIT-U</span>
         <span class="brand-sub">SENTINEL / MODIS / GPM</span>
-      </div>
+      </span>
+    </a>
+    <div class="floatnav-tabs" id="navTabs">
+      <a class="tab active" href="./" aria-current="page" data-i18n="nav.home">Home</a>
+      <a class="tab" href="app.html#create" data-i18n="nav.create" data-requires="user">Create Dataset</a>
+      <a class="tab" href="app.html#datasets" data-i18n="nav.catalog">Dataset Catalog</a>
+      <a class="tab" href="app.html#live" data-i18n="nav.live">Live Monitoring</a>
+      <a class="tab" href="models.html" data-i18n="nav.models">Models</a>
+      <a class="tab" href="accounts.html" data-requires="admin">Accounts</a>
     </div>
-    <div class="floatnav-tabs">
-      <a class="tab active" href="./" aria-current="page">Home</a>
-      <a class="tab" href="app.html#create">Create Dataset</a>
-      <a class="tab" href="app.html#datasets">Dataset Catalog</a>
-      <a class="tab" href="app.html#live">Live Monitoring</a>
-    </div>
-    <div class="status">
+    <div class="status" role="status" aria-live="polite" title="Connecting...">
       <span class="status-dot" id="statusDot"></span>
-      <span id="statusLabel" class="status-label-text">Connecting...</span>
+      <span id="statusLabel" class="status-label-text" data-i18n="status.connecting">Connecting...</span>
     </div>
+    <button class="lp-lang" id="langToggle" type="button" aria-label="Bahasa Indonesia">ID</button>
+    <!-- Under 901px only (landing.css): the tabs open as a list from here; nav-menu.js -->
+    <button type="button" class="floatnav-menu" aria-label="Open menu" aria-expanded="false" aria-controls="navTabs">
+      <span></span><span></span><span></span>
+    </button>
   </nav>
 </div>
 
-<main class="lp">
+<main id="main" class="lp">
 
-  <!-- One screen: short headline + actions on top, three satellite sources below. -->
-  <section class="lp-hero">
-    <h1 class="lp-h1">Orbit-U: The Monitor<br><span>Three satellites. One dataset.</span></h1>
-    <p class="lp-lead">
-      Download, clean, quality-check, and fuse satellite data into one ML-ready file per date,
-      with the provenance of every file recorded.
-    </p>
-    <nav class="lp-cta" aria-label="Get started">
-      <a class="btn btn-accent" href="app.html#create">Create Dataset</a>
-      <a class="btn btn-accent" href="app.html#datasets">Dataset Catalog</a>
-      <a class="btn btn-accent" href="app.html#live"><span class="lp-pulse"></span>Live Monitoring</a>
-    </nav>
+  <!-- ============ HERO: headline + live orbit globe ============ -->
+  <section class="lp-hero" aria-labelledby="heroTitle">
+    <div class="lp-hero-copy">
+      <h1 class="lp-h1" id="heroTitle" data-i18n="hero.title">See every flood.<br><span>From three orbits.</span></h1>
+      <p class="lp-lead" data-i18n="hero.lead">
+        Sentinel-1 radar, MODIS optical and GPM rainfall, cleaned and aligned on one grid.
+        One file per date, with a record of where every pixel came from.
+      </p>
+      <div class="lp-cta">
+        <a class="btn btn-primary lp-btn-lg" href="app.html#create" data-i18n="cta.create">Create a dataset</a>
+        <a class="btn btn-ghost lp-btn-lg" href="#pipeline" data-i18n="cta.how">See how it works</a>
+      </div>
+    </div>
+
+    <div class="lp-globe-wrap">
+      <div class="lp-globe-poster" aria-hidden="true"></div>
+      <div id="globe" class="lp-globe" role="img" aria-label="3D globe showing live orbits of Sentinel-1, Terra, Aqua and GPM satellites" data-i18n-aria="globe.aria"></div>
+    </div>
   </section>
 
-  <section class="lp-sources" aria-label="Data sources">
-    <article class="panel lp-src lp-src-s1">
-      <p class="lp-src-kind">01 · Radar</p>
-      <h2 class="lp-src-name">Sentinel-1</h2>
-      <p class="lp-src-desc">C-band SAR that sees through clouds and at night, reliable for detecting inundation.</p>
-      <dl class="lp-specs"><div><dt>Resolution</dt><dd>10 m</dd></div><div><dt>Revisit</dt><dd>~7–8 days</dd></div></dl>
-    </article>
-    <article class="panel lp-src lp-src-modis">
-      <p class="lp-src-kind">02 · Optical</p>
-      <h2 class="lp-src-name">MODIS</h2>
-      <p class="lp-src-desc">Surface reflectance for indices such as NDWI and NDVI, with cloud masking.</p>
-      <dl class="lp-specs"><div><dt>Resolution</dt><dd>250 m</dd></div><div><dt>Revisit</dt><dd>Daily</dd></div></dl>
-    </article>
-    <article class="panel lp-src lp-src-gpm">
-      <p class="lp-src-kind">03 · Rainfall</p>
-      <h2 class="lp-src-name">GPM</h2>
-      <p class="lp-src-desc">IMERG precipitation estimates, the flood-trigger variable for your model.</p>
-      <dl class="lp-specs"><div><dt>Resolution</dt><dd>~10 km</dd></div><div><dt>Revisit</dt><dd>Daily</dd></div></dl>
-    </article>
+  <!-- ============ LIVE STATS ============ -->
+  <section class="lp-stats" aria-label="Platform statistics">
+    <div class="lp-stat"><span class="lp-stat-num" data-stat="datasets">—</span><span class="lp-stat-label" data-i18n="stats.datasets">Datasets built</span></div>
+    <div class="lp-stat"><span class="lp-stat-num" data-stat="scenes">—</span><span class="lp-stat-label" data-i18n="stats.scenes">Sentinel-1 scenes processed</span></div>
+    <div class="lp-stat"><span class="lp-stat-num" data-stat="volume">—</span><span class="lp-stat-label" data-i18n="stats.volume">Data managed</span></div>
+    <div class="lp-stat"><span class="lp-stat-num" data-stat="areas">—</span><span class="lp-stat-label" data-i18n="stats.areas">Areas under live watch</span></div>
   </section>
 
+  <!-- ============ SOURCES ============ -->
+  <!-- Each card: a real sample from this platform drawn as a transparent overlay
+       on a base map (Leaflet + Esri Dark Gray), the satellite name, its live
+       position, and details in a modal. Overlays (assets/overlay-*.webp) are
+       rendered from the RAW / cached granules of dataset "jakarta" for
+       28 Feb 2025 over 106.37–107.02°E, 5.85–6.35°S (wholly inside the Sentinel-1
+       frame, so the radar is never cut off); same box and date for all
+       three, coloured like the satellite on the hero globe. -->
+  <section class="lp-section" aria-labelledby="srcTitle">
+    <header class="lp-section-head">
+      <h2 class="lp-h2" id="srcTitle" data-i18n="src.title">Each sensor covers what the others miss</h2>
+      <p class="lp-section-lead" data-i18n="src.lead">Radar sees through clouds, optical sees surface water and vegetation, rainfall explains why. Together they describe a flood more completely than any one of them.</p>
+      <p class="lp-sample-note">
+        <span class="lp-sample-tag" data-i18n="sample.tag">Sample output</span>
+        <span data-i18n="sample.where">28 February 2025 · Tangerang–Jakarta–Bekasi, ~72 × 55 km (5.85–6.35°S, 106.37–107.02°E) · same area and date for all three</span>
+      </p>
+    </header>
+    <div class="lp-sources">
+      <article class="lp-src" style="--sat: var(--sat-s1)">
+        <figure class="lp-src-sample">
+          <div class="lp-src-map" data-overlay="assets/overlay-s1.webp?v=20250228" role="img"
+               aria-label="Sentinel-1 VV radar over Tangerang–Jakarta–Bekasi on 28 February 2025, on a base map" data-i18n-aria="sample.s1.alt"></div>
+          <figcaption><span data-i18n="sample.s1">VV backscatter · water left clear</span><b>dB</b></figcaption>
+        </figure>
+        <div class="lp-src-body">
+          <p class="lp-src-kind">01 · <span data-i18n="src.s1.kind">Radar</span></p>
+          <h3 class="lp-src-name">Sentinel-1</h3>
+          <div class="lp-src-live">
+            <p class="lp-src-live-title"><span class="lp-pulse"></span><span data-i18n="globe.live">Live position</span> <span class="lp-src-live-src"></span></p>
+            <ul data-group="s1"></ul>
+          </div>
+          <button class="lp-src-open" type="button" aria-haspopup="dialog"><span data-i18n="src.more">Details</span></button>
+          <div class="lp-src-info" hidden>
+            <p class="lp-src-desc" data-i18n="src.s1.desc">C-band SAR that images through cloud and at night, the most reliable signal for open-water inundation.</p>
+            <dl class="lp-specs"><div><dt data-i18n="spec.res">Resolution</dt><dd>10 m</dd></div><div><dt data-i18n="spec.revisit">Revisit</dt><dd data-i18n="src.s1.revisit">~6–12 days</dd></div><div><dt data-i18n="spec.by">Operator</dt><dd>ESA</dd></div></dl>
+          </div>
+        </div>
+      </article>
+      <article class="lp-src" style="--sat: var(--sat-modis)">
+        <figure class="lp-src-sample">
+          <div class="lp-src-map" data-overlay="assets/overlay-modis.webp?v=20250228" role="img"
+               aria-label="MODIS flood classes over Tangerang–Jakarta–Bekasi on 28 February 2025, cloud hatched, on a base map" data-i18n-aria="sample.modis.alt"></div>
+          <figcaption><span data-i18n="sample.modis">Amber = flood · hatched = cloud</span><b data-i18n="sample.class">flood class</b></figcaption>
+        </figure>
+        <div class="lp-src-body">
+          <p class="lp-src-kind">02 · <span data-i18n="src.modis.kind">Optical</span></p>
+          <h3 class="lp-src-name">MODIS</h3>
+          <div class="lp-src-live">
+            <p class="lp-src-live-title"><span class="lp-pulse"></span><span data-i18n="globe.live">Live position</span> <span class="lp-src-live-src"></span></p>
+            <ul data-group="modis"></ul>
+          </div>
+          <button class="lp-src-open" type="button" aria-haspopup="dialog"><span data-i18n="src.more">Details</span></button>
+          <div class="lp-src-info" hidden>
+            <p class="lp-src-desc" data-i18n="src.modis.desc">Terra and Aqua surface reflectance for NDWI and NDVI, plus NASA's daily flood product, with clouds masked per pixel.</p>
+            <dl class="lp-specs"><div><dt data-i18n="spec.res">Resolution</dt><dd>250–500 m</dd></div><div><dt data-i18n="spec.revisit">Revisit</dt><dd data-i18n="src.daily">Daily</dd></div><div><dt data-i18n="spec.by">Operator</dt><dd>NASA</dd></div></dl>
+          </div>
+        </div>
+      </article>
+      <article class="lp-src" style="--sat: var(--sat-gpm)">
+        <figure class="lp-src-sample">
+          <div class="lp-src-map" data-overlay="assets/overlay-gpm.webp?v=20250228" role="img"
+               aria-label="GPM IMERG daily rainfall over Tangerang–Jakarta–Bekasi on 28 February 2025, 0 to 23.1 mm, on a base map" data-i18n-aria="sample.gpm.alt"></div>
+          <figcaption><span data-i18n="sample.gpm">Daily rainfall · from 0.1° cells</span><b>0–23.1 mm</b></figcaption>
+        </figure>
+        <div class="lp-src-body">
+          <p class="lp-src-kind">03 · <span data-i18n="src.gpm.kind">Rainfall</span></p>
+          <h3 class="lp-src-name">GPM IMERG</h3>
+          <div class="lp-src-live">
+            <p class="lp-src-live-title"><span class="lp-pulse"></span><span data-i18n="globe.live">Live position</span> <span class="lp-src-live-src"></span></p>
+            <ul data-group="gpm"></ul>
+          </div>
+          <button class="lp-src-open" type="button" aria-haspopup="dialog"><span data-i18n="src.more">Details</span></button>
+          <div class="lp-src-info" hidden>
+            <p class="lp-src-desc" data-i18n="src.gpm.desc">Satellite precipitation, accumulated into 24-hour, 72-hour and 7-day windows: the trigger variable for flood models.</p>
+            <dl class="lp-specs"><div><dt data-i18n="spec.res">Resolution</dt><dd>~10 km</dd></div><div><dt data-i18n="spec.revisit">Revisit</dt><dd data-i18n="src.halfhour">30 min</dd></div><div><dt data-i18n="spec.by">Operator</dt><dd>NASA · JAXA</dd></div></dl>
+          </div>
+        </div>
+      </article>
+    </div>
+  </section>
+
+  <!-- ============ PIPELINE SCROLL STORY ============ -->
+  <section class="lp-section lp-story" id="pipeline" aria-labelledby="pipeTitle">
+    <header class="lp-section-head">
+      <h2 class="lp-h2" id="pipeTitle" data-i18n="pipe.title">From raw downloads to one file per date</h2>
+    </header>
+
+    <div class="lp-story-grid">
+      <div class="lp-story-visual" aria-hidden="true">
+        <div class="lp-stage" id="stage" data-step="1">
+          <div class="lp-scene">
+            <div class="lp-stack">
+              <i class="lp-floor"></i>
+              <div class="lp-layer lp-layer-gpm" style="--i:0"><i class="lp-accum"></i><i class="lp-grid"></i><i class="lp-scan"></i><span>GPM · rainfall</span><span class="lp-sum">Σ <b>24h</b> <b>72h</b> <b>7d</b></span></div>
+              <div class="lp-layer lp-layer-modis" style="--i:1"><i class="lp-mask"></i><i class="lp-grid"></i><i class="lp-scan"></i><span>MODIS · NDWI</span></div>
+              <div class="lp-layer lp-layer-s1" style="--i:2"><i class="lp-smooth"></i><i class="lp-kernel">Lee 7×7</i><i class="lp-grid"></i><i class="lp-scan"></i><span>Sentinel-1 · VV</span></div>
+            </div>
+            <p class="lp-qa"><b>QA</b> 0.94 <em>· 12% masked</em></p>
+          </div>
+          <div class="lp-stage-foot">
+            <p class="lp-file"><span class="lp-file-ico"></span>fusion_2024-03-05_hybrid_processed.h5</p>
+            <ol class="lp-progress">
+              <li data-i18n="step1.k">Acquire</li><li data-i18n="step2.k">Clean</li><li data-i18n="step3.k">Check</li><li data-i18n="step4.k">Fuse</li><li data-i18n="step5.k">Deliver</li>
+            </ol>
+          </div>
+        </div>
+      </div>
+
+      <ol class="lp-steps">
+        <li class="lp-step" data-step="1">
+          <p class="lp-step-num">01 · <span data-i18n="step1.k">Acquire</span></p>
+          <h3 data-i18n="step1.t">Pull every source for your area and dates</h3>
+          <p data-i18n="step1.d">Draw an area, pick a date range and choose the satellites. Orbit-U fetches Sentinel-1 from Copernicus, MODIS from NASA LAADS and GPM IMERG from NASA, with resumable downloads and checksum verification.</p>
+        </li>
+        <li class="lp-step" data-step="2">
+          <p class="lp-step-num">02 · <span data-i18n="step2.k">Clean</span></p>
+          <h3 data-i18n="step2.t">Correct each sensor the way it needs</h3>
+          <p data-i18n="step2.d">Radar is calibrated, cropped and despeckled with a 7×7 Lee filter. MODIS indices are built from a per-pixel latest-clear composite. Rainfall is summed into 24h, 72h and 7-day windows. Each source can stay RAW or go PROCESSED for ablation studies.</p>
+        </li>
+        <li class="lp-step" data-step="3">
+          <p class="lp-step-num">03 · <span data-i18n="step3.k">Check</span></p>
+          <h3 data-i18n="step3.t">Score quality and mask what can't be trusted</h3>
+          <p data-i18n="step3.d">Cloud, shadow and fill pixels are masked, every scene receives a quality score, and outputs are written as Cloud-Optimized GeoTIFFs that stream efficiently.</p>
+        </li>
+        <li class="lp-step" data-step="4">
+          <p class="lp-step-num">04 · <span data-i18n="step4.k">Fuse</span></p>
+          <h3 data-i18n="step4.t">Align everything onto one grid</h3>
+          <p data-i18n="step4.d">All layers are reprojected onto the Sentinel-1 reference grid. Choose a fusion strategy: co-occurrence (radar dates only), full coverage (every day) or hybrid (radar dates, dense context).</p>
+        </li>
+        <li class="lp-step" data-step="5">
+          <p class="lp-step-num">05 · <span data-i18n="step5.k">Deliver</span></p>
+          <h3 data-i18n="step5.t">One HDF5 per date, with full provenance</h3>
+          <p data-i18n="step5.d">Download a ZIP of ready-to-train files, a metadata.json and a PDF report. The lineage of every product, from raw scene to fused file, is recorded in the database.</p>
+        </li>
+      </ol>
+    </div>
+  </section>
+
+  <!-- ============ FEATURES: provenance receipt ============ -->
+  <section class="lp-section" aria-labelledby="featTitle">
+    <header class="lp-section-head">
+      <h2 class="lp-h2" id="featTitle" data-i18n="feat.title">Reproducible by design</h2>
+    </header>
+    <div class="lp-repro">
+      <ol class="lp-rlist">
+        <li class="lp-rf" data-f="1">
+          <svg class="lp-feat-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10M4 12h6M4 18h12M17 4v4M13 10v4M19 16v4"/></svg>
+          <div><h3 data-i18n="feat1.t">Configurable per satellite</h3>
+          <p data-i18n="feat1.d">Set processing level, quality thresholds and resolution for each source independently.</p></div>
+        </li>
+        <li class="lp-rf" data-f="2">
+          <svg class="lp-feat-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="12" r="2.5"/><circle cx="6" cy="18" r="2.5"/><path d="M8.5 6.5 15.5 11M8.5 17.5l7-4.5"/></svg>
+          <div><h3 data-i18n="feat2.t">Traceable lineage</h3>
+          <p data-i18n="feat2.d">Every output links back to the raw scenes and the steps that produced it.</p></div>
+        </li>
+        <li class="lp-rf" data-f="3">
+          <svg class="lp-feat-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3a9 9 0 1 1-9 9"/><path d="M3 4v5h5"/></svg>
+          <div><h3 data-i18n="feat3.t">Live monitoring</h3>
+          <p data-i18n="feat3.d">Register an area and new scenes are fetched and processed automatically as satellites pass over.</p></div>
+        </li>
+        <li class="lp-rf" data-f="4">
+          <svg class="lp-feat-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5"/><path d="M4 17v3h16v-3"/></svg>
+          <div><h3 data-i18n="feat4.t">Resilient downloads</h3>
+          <p data-i18n="feat4.d">Interrupted jobs resume where they stopped, so large date ranges finish without starting over.</p></div>
+        </li>
+      </ol>
+    </div>
+  </section>
+
+  <!-- ============ FINAL CTA ============ -->
+  <section class="panel lp-final" aria-labelledby="finalTitle">
+    <div class="lp-final-body">
+      <h2 class="lp-h2" id="finalTitle" data-i18n="final.title">Ready to build your flood dataset?</h2>
+      <div class="lp-cta">
+        <a class="btn btn-primary lp-btn-lg" href="app.html#create" data-i18n="cta.create">Create a dataset</a>
+        <a class="btn btn-ghost lp-btn-lg" href="app.html#datasets" data-i18n="cta.catalog">Browse the catalog</a>
+        <a class="btn btn-ghost lp-btn-lg" href="starter-kit.html" data-i18n="cta.kit">Get the Starter Kit</a>
+      </div>
+    </div>
+    <canvas class="lp-final-stars" id="ctaStars" aria-hidden="true"></canvas>
+    <div class="lp-final-globe" id="ctaGlobe" aria-hidden="true"></div>
+  </section>
 </main>
 
+<!-- Source details modal: filled from the clicked card (landing.js, initSourceModal). -->
+<dialog class="lp-modal" id="srcModal" aria-labelledby="srcModalTitle">
+  <div class="lp-modal-inner">
+    <figure class="lp-modal-fig">
+      <div id="srcModalMap" class="lp-modal-map" role="img"></div>
+      <label class="lp-opacity"><span data-i18n="modal.opacity">Overlay</span>
+        <input type="range" id="srcModalOpacity" min="0" max="100" value="85"></label>
+      <figcaption id="srcModalCap"></figcaption>
+    </figure>
+    <div class="lp-modal-body">
+      <p class="lp-src-kind" id="srcModalKind"></p>
+      <h2 class="lp-modal-title" id="srcModalTitle"></h2>
+      <div id="srcModalInfo"></div>
+      <p class="lp-modal-sample" id="srcModalSample"></p>
+    </div>
+    <button class="lp-modal-close" type="button" id="srcModalClose" aria-label="Close" data-i18n-aria="modal.close">&times;</button>
+  </div>
+</dialog>
+
 <footer class="lp-footer">
-  <span>© Orbit-U · The DataLab</span>
-  <span>Data: ESA Copernicus · NASA MODIS · NASA GPM</span>
-  <a href="/docs">API Docs</a>
+  <div class="lp-footer-brand">
+    <img src="logo.webp" alt="" width="28" height="28">
+    <div><strong>ORBIT-U</strong><span>The DataLab</span></div>
+  </div>
+  <nav class="lp-footer-col" aria-label="Product">
+    <p data-i18n="foot.product">Product</p>
+    <a href="app.html#create" data-i18n="nav.create">Create Dataset</a>
+    <a href="app.html#datasets" data-i18n="nav.catalog">Dataset Catalog</a>
+    <a href="app.html#live" data-i18n="nav.live">Live Monitoring</a>
+    <a href="models.html" data-i18n="nav.models">Models</a>
+    <a href="starter-kit.html" data-i18n="nav.kit">Starter Kit</a>
+    <a href="/docs" data-i18n="foot.api">API documentation</a>
+  </nav>
+  <div class="lp-footer-col">
+    <p data-i18n="foot.credits">Data &amp; credits</p>
+    <span>Sentinel-1: ESA Copernicus</span>
+    <span>MODIS, GPM IMERG: NASA</span>
+    <span data-i18n="foot.earth">Coastlines: Natural Earth</span>
+    <span data-i18n="foot.orbits">Orbital elements: CelesTrak</span>
+    <span>Base map: © Esri, HERE, Garmin, © OpenStreetMap contributors</span>
+  </div>
+  <p class="lp-footer-copy">© <span id="year">2026</span> Orbit-U · The DataLab</p>
 </footer>
 
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<script>
-// Same background map as the app, static and dimmed (decoration only).
-L.map('bgMap', { zoomControl: false, attributionControl: false, dragging: false,
-  scrollWheelZoom: false, doubleClickZoom: false, boxZoom: false, keyboard: false, touchZoom: false
-}).setView([-6.2, 106.85], 11).addLayer(L.tileLayer(
-  'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', { maxZoom: 19 }));
-
-document.querySelector('.floatnav-brand').addEventListener('click', () =>
-  document.getElementById('floatNav').classList.toggle('expanded'));
-
-async function checkHealth() {
-  const dot = document.getElementById('statusDot'), label = document.getElementById('statusLabel');
-  try {
-    const h = await (await fetch('/api/health')).json();
-    dot.className = 'status-dot ' + (h.db_connected ? 'ok' : 'degraded');
-    label.textContent = h.db_connected ? 'Connected' : 'Database issue';
-  } catch (e) {
-    dot.className = 'status-dot down';
-    label.textContent = 'Disconnected';
-  }
-}
-checkHealth();
-setInterval(checkHealth, 15000);
-</script>
+<!-- globe.gl (~1.9 MB) and satellite.js are loaded by landing.js after first
+     paint, so they never delay the headline. -->
+<script src="landing.js?v=lp40" defer></script>
+<script src="nav-menu.js?v=1" defer></script>
+<script src="auth.js?v=12" defer></script>
 </body>
 </html>

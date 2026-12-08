@@ -42,7 +42,7 @@ logger = logging.getLogger(__name__)
         "and composite quality score."
     ),
 )
-async def get_quality(
+def get_quality(
     scene_id: int,
     db: DatabaseClient = Depends(get_db),
 ) -> QualityResponse:
@@ -106,7 +106,7 @@ async def get_quality(
     summary="Quality summary statistics",
     description="Aggregated quality statistics across all processed scenes.",
 )
-async def quality_summary(
+def quality_summary(
     db:        DatabaseClient = Depends(get_db),
     region_id: int | None     = Query(None),
     n_days:    int            = Query(30, ge=1, le=365),
@@ -158,7 +158,7 @@ _EXPECTED_BANDS: dict[str, tuple[str, ...]] = {
         "by the `kind` field (RADIOMETRIC vs COVERAGE); do not compare them directly."
     ),
 )
-async def get_dataset_quality_by_source(
+def get_dataset_quality_by_source(
     dataset_id: int,
     db: DatabaseClient = Depends(get_db),
 ) -> DatasetQualityBySourceResponse:

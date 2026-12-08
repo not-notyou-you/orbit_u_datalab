@@ -1,0 +1,3 @@
+# Deep learning. For an NVIDIA GPU install the CUDA build first, following
+# https://pytorch.org/get-started/locally/ , then this file.
+torch>=2.1

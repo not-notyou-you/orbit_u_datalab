@@ -22,14 +22,21 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
 
+from api.auth import Principal, require_user
 from api.deps import get_db
 from etl import dataset_merge as dm
 from etl import folder_manager as fm
 from etl.database_client import DatabaseClient
 from etl.dataset_manager import DatasetManager
+from etl.keyed_lock import KeyedLocks
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
+
+# Gabung, hapus, dan render ulang untuk tanggal yang SAMA tidak boleh tumpang
+# tindih (mis. "Merge" ditekan saat "Delete" berjalan): ketiganya menulis atau
+# menghapus berkas yang sama di data/merged/. Tanggal berbeda tetap paralel.
+_DATE_LOCKS = KeyedLocks()
 
 # Hasil gabungan tidak boleh mendarat di folder salah satu dataset sumber --
 # itu akan membuatnya terhitung dua kali di rincian storage dan ikut terhapus
@@ -94,7 +101,7 @@ def _preview_images(date_key: str) -> list[dict]:
 
 
 @router.delete("/result/{date_key}", summary="Delete the merged result for one date")
-async def delete_merge_result(date_key: str, preview_only: bool = False) -> dict:
+def delete_merge_result(date_key: str, preview_only: bool = False) -> dict:
     """Hapus berkas gabungan satu tanggal beserta preview-nya.
 
     Yang dihapus HANYA turunan: berkas di data/merged/. Stack fusion sumber di
@@ -106,6 +113,11 @@ async def delete_merge_result(date_key: str, preview_only: bool = False) -> dict
     memaksa render ulang dari nol.
     """
     date_key = _checked_date_key(date_key)
+    with _DATE_LOCKS.hold(date_key):
+        return _delete_merge_result(date_key, preview_only)
+
+
+def _delete_merge_result(date_key: str, preview_only: bool) -> dict:
     out_path = _merged_path(date_key)
     preview_dir = dm.preview_dir_for(out_path)
 
@@ -136,18 +148,24 @@ async def delete_merge_result(date_key: str, preview_only: bool = False) -> dict
 
 
 @router.get("/preview/{date_key}", summary="List previews for one merged date")
-async def list_merge_previews(date_key: str) -> dict:
+def list_merge_previews(date_key: str) -> dict:
     return {"date": date_key, "images": _preview_images(date_key)}
 
 
 @router.post("/preview/{date_key}/rebuild", summary="Build previews from the merged result")
-async def rebuild_merge_preview(date_key: str) -> dict:
+def rebuild_merge_preview(date_key: str) -> dict:
     """Render ulang PNG dari berkas gabungan yang sudah ada.
 
     Untuk berkas yang digabung sebelum preview ada, atau yang render-nya gagal.
     Lambat (seluruh isi HDF5 didekompresi), tapi tetap jauh lebih murah
     daripada menggabung ulang -- dan tidak menyentuh HDF5-nya sama sekali.
     """
+    date_key = _checked_date_key(date_key)
+    with _DATE_LOCKS.hold(date_key):
+        return _rebuild_merge_preview(date_key)
+
+
+def _rebuild_merge_preview(date_key: str) -> dict:
     out_path = _merged_path(date_key)
     if not out_path.exists():
         raise HTTPException(404, f"{out_path.name} does not exist yet; merge first.")
@@ -166,7 +184,7 @@ async def rebuild_merge_preview(date_key: str) -> dict:
     summary="A single merged-result preview PNG",
     response_class=FileResponse,
 )
-async def get_merge_preview(date_key: str, filename: str) -> FileResponse:
+def get_merge_preview(date_key: str, filename: str) -> FileResponse:
     """Kirim satu PNG dari folder preview tanggal ini.
 
     Nama berkas dicocokkan ke isi folder, bukan cuma dibersihkan: hanya PNG yang
@@ -187,7 +205,7 @@ async def get_merge_preview(date_key: str, filename: str) -> FileResponse:
 
 
 @router.get("/candidates", summary="Which datasets can be merged")
-async def list_merge_candidates(db: DatabaseClient = Depends(get_db)) -> dict:
+def list_merge_candidates(db: DatabaseClient = Depends(get_db)) -> dict:
     """Tanggal-tanggal yang punya stack di lebih dari satu dataset, beserta
     apakah grid-nya memang bisa ditempel.
 
@@ -217,9 +235,10 @@ async def list_merge_candidates(db: DatabaseClient = Depends(get_db)) -> dict:
 
 
 @router.post("/run", summary="Merge stacks for one date")
-async def run_merge(
+def run_merge(
     payload: dict,
     db: DatabaseClient = Depends(get_db),
+    principal: Principal = Depends(require_user),
 ) -> dict:
     """Jalankan penggabungan untuk satu tanggal, atas izin eksplisit pemanggil.
 
@@ -234,12 +253,22 @@ async def run_merge(
     date_key = str(payload.get("date") or "").strip()
     dataset_ids = payload.get("dataset_ids") or []
     overwrite = bool(payload.get("overwrite", False))
+    # Menimpa hasil merge yang sudah ada = menghapus hasil bersama; sama
+    # dengan DELETE /result/{date}, hanya admin (D33).
+    if overwrite and not principal.is_admin:
+        raise HTTPException(403, "Administrator access required to re-merge an existing result")
 
     if not date_key:
         raise HTTPException(400, "The 'date' field is required, format YYYYMMDD.")
     if len(dataset_ids) < 2:
         raise HTTPException(400, "At least two dataset_ids are needed to merge.")
+    date_key = _checked_date_key(date_key)
 
+    with _DATE_LOCKS.hold(date_key):
+        return _run_merge(db, date_key, dataset_ids, overwrite)
+
+
+def _run_merge(db: DatabaseClient, date_key: str, dataset_ids: list, overwrite: bool) -> dict:
     datasets = _all_datasets(db)
     known = {d["dataset_id"] for d in datasets}
     unknown = [i for i in dataset_ids if i not in known]

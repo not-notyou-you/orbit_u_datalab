@@ -44,6 +44,12 @@ logger = logging.getLogger(__name__)
 # Scene yang S1-nya gagal diproses dicoba ulang sampai sekian kali (siklus
 # berbeda), lalu dibiarkan FAILED -- tetap di log, tidak tampil di kartu.
 MAX_S1_ATTEMPTS = 3
+# Ingest yang terputus karena proses API mati/restart (bukan karena datanya)
+# dihitung terpisah dari MAX_S1_ATTEMPTS, supaya beberapa restart beruntun saat
+# pengembangan tidak membuat scene terbaru dianggap gagal permanen. Tetap
+# dibatasi: scene yang selalu membuat proses crash (mis. kehabisan memori)
+# tidak dicoba tanpa akhir.
+MAX_S1_INTERRUPTS = 5
 # Jendela discovery minimum di siklus rutin: menangkap scene yang terbit
 # terlambat di katalog Copernicus.
 ROUTINE_LOOKBACK_DAYS = 10
@@ -141,7 +147,8 @@ def _recover_interrupted_ingest(mon: LiveMonitor, area_id: int) -> None:
     pasti yatim. Tanpa ini scene itu macet selamanya -- _discover_new_dates
     menganggap PROCESSING sudah "dikenal" sehingga tidak diunduh ulang, dan
     tidak pernah difinalisasi sehingga tidak tampil. Dijadikan FAILED dengan
-    attempts +1 supaya ikut jalur coba-ulang MAX_S1_ATTEMPTS yang sudah ada.
+    interrupts +1 (bukan attempts: restart bukan kegagalan data), sehingga
+    dicoba ulang di siklus berikut sampai MAX_S1_INTERRUPTS.
     Job LIVE_INGEST-nya yang tertinggal DOWNLOADING/PROCESSING ditutup FAILED.
     """
     from etl.module5_orchestrator import LIVE_JOB_TYPE
@@ -158,7 +165,7 @@ def _recover_interrupted_ingest(mon: LiveMonitor, area_id: int) -> None:
         for r in stuck:
             src = dict(r.source_status or {})
             s1 = dict(src.get("sentinel1") or {})
-            s1["attempts"] = int(s1.get("attempts") or 0) + 1
+            s1["interrupts"] = int(s1.get("interrupts") or 0) + 1
             s1["status"] = "FAILED"
             s1["reason"] = "Ingest interrupted (process stopped)"
             src["sentinel1"] = s1
@@ -324,7 +331,9 @@ def _discover_new_dates(mon, area_id, bbox_wkt, retention, kept, scenes) -> list
             return False
         st, src = scenes[d]
         if st == "FAILED":
-            return int((src.get("sentinel1") or {}).get("attempts") or 0) >= MAX_S1_ATTEMPTS
+            s1 = src.get("sentinel1") or {}
+            return (int(s1.get("attempts") or 0) >= MAX_S1_ATTEMPTS
+                    or int(s1.get("interrupts") or 0) >= MAX_S1_INTERRUPTS)
         return True  # READY/PARTIAL/PROCESSING/DELETED
 
     candidates = [d for d in dates if not known(d)]

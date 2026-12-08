@@ -29,7 +29,7 @@ def _mgr(db: DatabaseClient) -> DatasetManager:
 
 
 @router.get("", response_model=LiveStatusResponse, summary="Live dataset status")
-async def get_live_status(db: DatabaseClient = Depends(get_db)) -> LiveStatusResponse:
+def get_live_status(db: DatabaseClient = Depends(get_db)) -> LiveStatusResponse:
     live = _mgr(db).get_live_dataset()
     if live is None:
         raise HTTPException(404, "Live dataset does not exist yet")
@@ -60,7 +60,7 @@ async def get_live_status(db: DatabaseClient = Depends(get_db)) -> LiveStatusRes
 
 
 @router.post("/toggle", response_model=LiveToggleResponse, summary="Nyalakan/matikan dataset live")
-async def toggle_live(req: LiveToggleRequest, db: DatabaseClient = Depends(get_db)) -> LiveToggleResponse:
+def toggle_live(req: LiveToggleRequest, db: DatabaseClient = Depends(get_db)) -> LiveToggleResponse:
     try:
         result = _mgr(db).toggle_live(req.enabled)
     except ValueError as exc:
@@ -69,7 +69,7 @@ async def toggle_live(req: LiveToggleRequest, db: DatabaseClient = Depends(get_d
 
 
 @router.post("/clear", response_model=LiveClearResponse, summary="Kosongkan dataset live")
-async def clear_live(db: DatabaseClient = Depends(get_db)) -> LiveClearResponse:
+def clear_live(db: DatabaseClient = Depends(get_db)) -> LiveClearResponse:
     try:
         result = _mgr(db).clear_live_dataset()
     except ValueError as exc:
@@ -82,7 +82,7 @@ async def clear_live(db: DatabaseClient = Depends(get_db)) -> LiveClearResponse:
 
 
 @router.post("/backfill", response_model=LiveBackfillResponse, summary="Backfill the live dataset for a given date range")
-async def backfill_live(req: LiveBackfillRequest, db: DatabaseClient = Depends(get_db)) -> LiveBackfillResponse:
+def backfill_live(req: LiveBackfillRequest, db: DatabaseClient = Depends(get_db)) -> LiveBackfillResponse:
     try:
         result = _mgr(db).trigger_live_backfill(req.date_start, req.date_end)
     except ValueError as exc:
@@ -95,7 +95,7 @@ async def backfill_live(req: LiveBackfillRequest, db: DatabaseClient = Depends(g
 
 
 @router.get("/scenes", response_model=list[LiveSceneItem], summary="Latest scenes in the live dataset")
-async def list_live_scenes(
+def list_live_scenes(
     db: DatabaseClient = Depends(get_db),
     limit: int = Query(50, ge=1, le=200),
 ) -> list[LiveSceneItem]:
@@ -133,12 +133,12 @@ def _monitor(db: DatabaseClient) -> LiveMonitor:
 
 
 @router.get("/areas", summary="List Live Areas")
-async def list_areas(db: DatabaseClient = Depends(get_db)) -> list[dict]:
+def list_areas(db: DatabaseClient = Depends(get_db)) -> list[dict]:
     return _monitor(db).list_areas()
 
 
 @router.post("/areas", status_code=201, summary="Add a Live Area")
-async def create_area(req: LiveAreaCreateRequest, db: DatabaseClient = Depends(get_db)) -> dict:
+def create_area(req: LiveAreaCreateRequest, db: DatabaseClient = Depends(get_db)) -> dict:
     try:
         return _monitor(db).create_area(req.region_id, req.name, req.retention)
     except ValueError as exc:
@@ -146,7 +146,7 @@ async def create_area(req: LiveAreaCreateRequest, db: DatabaseClient = Depends(g
 
 
 @router.get("/areas/{area_id}", summary="Live Area details")
-async def get_area(area_id: int, db: DatabaseClient = Depends(get_db)) -> dict:
+def get_area(area_id: int, db: DatabaseClient = Depends(get_db)) -> dict:
     try:
         return _monitor(db).get_area(area_id)
     except LookupError as exc:
@@ -154,7 +154,7 @@ async def get_area(area_id: int, db: DatabaseClient = Depends(get_db)) -> dict:
 
 
 @router.patch("/areas/{area_id}", summary="Change a Live Area's name/retention/status")
-async def update_area(area_id: int, req: LiveAreaUpdateRequest,
+def update_area(area_id: int, req: LiveAreaUpdateRequest,
                       db: DatabaseClient = Depends(get_db)) -> dict:
     try:
         return _monitor(db).update_area(area_id, retention=req.retention,
@@ -166,17 +166,17 @@ async def update_area(area_id: int, req: LiveAreaUpdateRequest,
 
 
 @router.delete("/areas/{area_id}", summary="Delete a Live Area (files deleted permanently, logs kept)")
-async def delete_area(area_id: int, db: DatabaseClient = Depends(get_db)) -> dict:
-    import asyncio
+def delete_area(area_id: int, db: DatabaseClient = Depends(get_db)) -> dict:
     try:
-        # Menghapus berkas bisa lama; jangan blokir event loop.
-        return await asyncio.to_thread(_monitor(db).delete_area, area_id)
+        # Menghapus berkas bisa lama. Handler `def` biasa dijalankan FastAPI di
+        # threadpool, jadi event loop tidak terblokir (dulu lewat asyncio.to_thread).
+        return _monitor(db).delete_area(area_id)
     except LookupError as exc:
         raise HTTPException(404, str(exc))
 
 
 @router.post("/areas/{area_id}/check", summary="Run a cycle now")
-async def run_area_check(area_id: int, db: DatabaseClient = Depends(get_db)) -> dict:
+def run_area_check(area_id: int, db: DatabaseClient = Depends(get_db)) -> dict:
     mon = _monitor(db)
     try:
         mon.get_area(area_id)
@@ -188,7 +188,7 @@ async def run_area_check(area_id: int, db: DatabaseClient = Depends(get_db)) -> 
 
 
 @router.get("/areas/{area_id}/card", summary="Area card contents (selected scene, dates, forecast)")
-async def area_card(area_id: int, date: str | None = Query(None, description="YYYY-MM-DD"),
+def area_card(area_id: int, date: str | None = Query(None, description="YYYY-MM-DD"),
                     db: DatabaseClient = Depends(get_db)) -> dict:
     from datetime import date as date_cls
     try:
@@ -202,7 +202,7 @@ async def area_card(area_id: int, date: str | None = Query(None, description="YY
 
 
 @router.get("/areas/{area_id}/preview/{scene_date}/{key}.png", summary="PNG preview of a single scene")
-async def area_preview(area_id: int, scene_date: str, key: str,
+def area_preview(area_id: int, scene_date: str, key: str,
                        db: DatabaseClient = Depends(get_db)):
     from datetime import date as date_cls
     from fastapi.responses import FileResponse
@@ -218,13 +218,13 @@ async def area_preview(area_id: int, scene_date: str, key: str,
 
 
 @router.get("/areas/{area_id}/events", summary="Cycle step log")
-async def area_events(area_id: int, limit: int = Query(100, ge=1, le=1000),
+def area_events(area_id: int, limit: int = Query(100, ge=1, le=1000),
                       db: DatabaseClient = Depends(get_db)) -> list[dict]:
     return _monitor(db).events(area_id, limit)
 
 
 @router.get("/areas/{area_id}/activity", summary="Latest log: cycle steps + download/processing pipeline")
-async def area_activity(area_id: int, limit: int = Query(5, ge=1, le=200),
+def area_activity(area_id: int, limit: int = Query(5, ge=1, le=200),
                         db: DatabaseClient = Depends(get_db)) -> list[dict]:
     try:
         return _monitor(db).activity(area_id, limit)
@@ -233,12 +233,12 @@ async def area_activity(area_id: int, limit: int = Query(5, ge=1, le=200),
 
 
 @router.get("/areas/{area_id}/log", summary="Scene log, including deleted scenes")
-async def area_scene_log(area_id: int, db: DatabaseClient = Depends(get_db)) -> list[dict]:
+def area_scene_log(area_id: int, db: DatabaseClient = Depends(get_db)) -> list[dict]:
     return _monitor(db).scene_log(area_id)
 
 
 @router.post("/areas/{area_id}/scenes/{scene_date}/retry", summary="Retry MODIS/GPM for a single scene")
-async def retry_scene(area_id: int, scene_date: str, db: DatabaseClient = Depends(get_db)) -> dict:
+def retry_scene(area_id: int, scene_date: str, db: DatabaseClient = Depends(get_db)) -> dict:
     from datetime import date as date_cls
     try:
         d = date_cls.fromisoformat(scene_date)

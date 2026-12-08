@@ -28,6 +28,7 @@ from statistics import mean, pstdev
 
 from sqlalchemy import and_, func, select
 
+from etl import tier_names
 from etl.database_client import (
     DatabaseClient,
     DataProduct,
@@ -206,7 +207,8 @@ def collect(db: DatabaseClient, dataset_id: int, dataset: dict, root_path=None) 
             .where(
                 DataProduct.dataset_id == dataset_id,
                 DataProduct.source.in_(["MODIS", "GPM"]),
-                DataProduct.product_tier == "COG",
+                # COG + nama lama GOLD (dataset sebelum D14); lihat tier_names.tiers_at_rank.
+                DataProduct.product_tier.in_(tier_names.tiers_at_rank(tier_names.rank("COG"))),
                 DataProduct.is_latest == True,  # noqa: E712
                 DataProduct.is_valid == True,  # noqa: E712
             )

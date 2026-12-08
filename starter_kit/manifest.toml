@@ -1,0 +1,202 @@
+# Orbit-U Starter Kit: component manifest.
+#
+# The single source of truth for what the kit is made of. It is read by:
+#   - orbitkit itself (`python -m orbitkit check` says which components can run
+#     on your data and which are installed),
+#   - scripts/build_starter_kit.py in the DataLab repository, which builds the
+#     full ZIP and the web download page from it.
+#
+# Fields per component
+#   title, summary   shown on the download page and by `orbitkit list`
+#   task             "core" | "eda" | "timeseries" | "pixelmap" | "infra"
+#   kind             "core" | "stage" | "task" | "model" | "infra"
+#   depends          components pulled in automatically when this one is chosen
+#   files            paths relative to the kit root (no globs)
+#   requirements     pip requirement files this component needs
+#   needs            minimum data, checked against the data profile:
+#                      label_any    at least one of these label sources
+#                      min_obs      label-ready observations (one per date)
+#                      min_grid_px  smallest grid side after aggregation, or "patch"
+#                      modules      Python modules that must import
+#   gpu              "no" | "optional" | "recommended"
+
+schema = 1
+
+[components.core]
+title = "Kit core"
+summary = "Data scanner and reader for every DataLab output, data profile, configuration, grid, labels, land mask, splits, metrics, statistical tests, plotting and cache. Always included."
+task = "core"
+kind = "core"
+depends = []
+files = [
+  "README.md", "LICENSE", "CREDITS.md", "manifest.toml", "orbitkit.example.toml",
+  "orbitkit/__init__.py", "orbitkit/__main__.py", "orbitkit/scan.py", "orbitkit/reader.py",
+  "orbitkit/tracks.py", "orbitkit/profile.py", "orbitkit/rules.py", "orbitkit/config.py",
+  "orbitkit/grid.py", "orbitkit/stack.py", "orbitkit/labels.py", "orbitkit/landmask.py",
+  "orbitkit/split.py", "orbitkit/metrics.py", "orbitkit/stats.py", "orbitkit/plotting.py",
+  "orbitkit/runtime.py", "orbitkit/export.py", "orbitkit/nb.py",
+  "notebooks/00_check_data.ipynb",
+]
+requirements = ["requirements/core.txt"]
+gpu = "no"
+[components.core.needs]
+
+[components.eda]
+title = "Exploratory data analysis"
+summary = "Inventory, coverage, tracks, flooded-area time series, rain, seasonality, stationarity, autocorrelation, frequency maps, change detection and a case-study area."
+task = "eda"
+kind = "stage"
+depends = ["core"]
+files = ["orbitkit/eda.py", "notebooks/01_eda.ipynb"]
+requirements = ["requirements/eda.txt"]
+gpu = "no"
+[components.eda.needs]
+label_any = ["s1_vv", "s1_vh", "modis_flood"]
+min_obs = 2
+
+[components.infra-tabular]
+title = "Machine-learning base"
+summary = "scikit-learn, used by every modelling task."
+task = "infra"
+kind = "infra"
+depends = ["core"]
+files = []
+requirements = ["requirements/tabular.txt"]
+gpu = "no"
+[components.infra-tabular.needs]
+modules = ["sklearn"]
+
+[components.infra-dl]
+title = "Deep-learning base"
+summary = "PyTorch, device selection, seeding, training loop with early stopping and checkpoints. Pulled in by every neural model."
+task = "infra"
+kind = "infra"
+depends = ["core"]
+files = ["orbitkit/dl.py"]
+requirements = ["requirements/dl.txt"]
+gpu = "optional"
+[components.infra-dl.needs]
+modules = ["torch"]
+
+# ---------------------------------------------------------------- time series
+
+[components.timeseries]
+title = "Time-series task"
+summary = "Predict the total flooded area at the next Sentinel-1 (or MODIS) observation. Preparation (quality control, per-track threshold calibration, AOI vs block targets, features), baselines (persistence, same-track persistence, monthly climatology), evaluation and export."
+task = "timeseries"
+kind = "task"
+depends = ["core", "infra-tabular"]
+files = [
+  "orbitkit/ts/__init__.py", "orbitkit/ts/data.py", "orbitkit/ts/baselines.py",
+  "orbitkit/ts/evaluate.py",
+  "notebooks/ts_02_prepare.ipynb", "notebooks/ts_10_baselines.ipynb",
+  "notebooks/ts_90_evaluate.ipynb", "notebooks/ts_99_export.ipynb",
+]
+requirements = []
+gpu = "no"
+[components.timeseries.needs]
+label_any = ["s1_vv", "s1_vh", "modis_flood"]
+min_obs = 30
+
+[components.ts-rf]
+title = "Random Forest (time series)"
+summary = "Random Forest regressor on lagged features, tuned with chronological cross-validation."
+task = "timeseries"
+kind = "model"
+depends = ["timeseries"]
+files = ["orbitkit/ts/conventional.py", "notebooks/ts_11_random_forest.ipynb"]
+requirements = []
+gpu = "no"
+[components.ts-rf.needs]
+
+[components.ts-svr]
+title = "Support Vector Regression (time series)"
+summary = "RBF-kernel SVR on the same lagged features, standardised target."
+task = "timeseries"
+kind = "model"
+depends = ["timeseries"]
+files = ["orbitkit/ts/conventional.py", "notebooks/ts_12_svr.ipynb"]
+requirements = []
+gpu = "no"
+[components.ts-svr.needs]
+
+[components.ts-lstm]
+title = "LSTM (time series)"
+summary = "LSTM over the observation sequence plus target-date features, multi-seed ensemble."
+task = "timeseries"
+kind = "model"
+depends = ["timeseries", "infra-dl"]
+files = ["orbitkit/ts/deep.py", "notebooks/ts_20_lstm.ipynb"]
+requirements = []
+gpu = "optional"
+[components.ts-lstm.needs]
+min_obs = 40
+
+[components.ts-cnn1d]
+title = "1D-CNN (time series)"
+summary = "Causal dilated 1D convolution over the observation sequence, multi-seed ensemble."
+task = "timeseries"
+kind = "model"
+depends = ["timeseries", "infra-dl"]
+files = ["orbitkit/ts/deep.py", "notebooks/ts_21_cnn1d.ipynb"]
+requirements = []
+gpu = "optional"
+[components.ts-cnn1d.needs]
+min_obs = 40
+
+# ---------------------------------------------------------------- pixel map
+
+[components.pixelmap]
+title = "Pixel-map task"
+summary = "Predict which pixels are flooded in the next scene. Preparation (feature cubes, normalisation, sequences), the persistence baseline, evaluation (PR-AUC on dynamic pixels, new-flood recall, block bootstrap, fit diagnosis) and export."
+task = "pixelmap"
+kind = "task"
+depends = ["core", "infra-tabular"]
+files = [
+  "orbitkit/px/__init__.py", "orbitkit/px/data.py", "orbitkit/px/baselines.py",
+  "orbitkit/px/evaluate.py",
+  "notebooks/px_02_prepare.ipynb", "notebooks/px_10_persistence.ipynb",
+  "notebooks/px_90_evaluate.ipynb", "notebooks/px_99_export.ipynb",
+]
+requirements = []
+gpu = "no"
+[components.pixelmap.needs]
+label_any = ["s1_vv", "s1_vh", "modis_flood"]
+min_obs = 8
+
+[components.px-rf]
+title = "Random Forest (pixel map)"
+summary = "Per-pixel Random Forest classifier, scenes as cross-validation groups."
+task = "pixelmap"
+kind = "model"
+depends = ["pixelmap"]
+files = ["orbitkit/px/tabular.py", "notebooks/px_11_random_forest.ipynb"]
+requirements = []
+gpu = "no"
+[components.px-rf.needs]
+
+[components.px-contextcnn]
+title = "ContextCNN (pixel map)"
+summary = "Dilated residual CNN over a stack of past frames; wide spatial context without downsampling."
+task = "pixelmap"
+kind = "model"
+depends = ["pixelmap", "infra-dl"]
+files = ["orbitkit/px/deep.py", "notebooks/px_20_contextcnn.ipynb"]
+requirements = []
+gpu = "recommended"
+[components.px-contextcnn.needs]
+min_obs = 10
+min_grid_px = "patch"
+
+[components.px-transformer]
+title = "Temporal Transformer (pixel map)"
+summary = "Per-pixel self-attention over past frames with a learned summary token."
+task = "pixelmap"
+kind = "model"
+depends = ["pixelmap", "infra-dl"]
+files = ["orbitkit/px/deep.py", "notebooks/px_21_transformer.ipynb"]
+requirements = []
+gpu = "recommended"
+[components.px-transformer.needs]
+min_obs = 10
+min_grid_px = "patch"

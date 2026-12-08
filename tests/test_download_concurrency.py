@@ -135,7 +135,7 @@ class _FakeSession:
         return SimpleNamespace(all=lambda: rows)
 
 
-def test_recover_interrupted_ingest_marks_failed_and_counts_attempt():
+def test_recover_interrupted_ingest_marks_failed_and_counts_interrupt():
     from etl import live_cycle as lc
 
     stuck = SimpleNamespace(scene_date=date(2026, 9, 20), status="PROCESSING",
@@ -154,7 +154,9 @@ def test_recover_interrupted_ingest_marks_failed_and_counts_attempt():
     lc._recover_interrupted_ingest(mon, 1)
 
     assert stuck.status == "FAILED"
-    assert stuck.source_status["sentinel1"]["attempts"] == 2
+    # Restart bukan kegagalan data: attempts tidak berubah, interrupts naik.
+    assert stuck.source_status["sentinel1"]["attempts"] == 1
+    assert stuck.source_status["sentinel1"]["interrupts"] == 1
     assert stuck.source_status["sentinel1"]["status"] == "FAILED"
     assert job.status == "FAILED" and job.completed_at is not None
     assert ("RECOVER", "WARNING") in logs

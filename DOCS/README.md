@@ -44,12 +44,31 @@ for f in database/migrations/*.sql; do psql -U postgres -d sentinel1_flood -f "$
 cp .env.example .env
 # Edit: DB_*, then ADD COPERNICUS_USER, COPERNICUS_PASSWORD, NASA_EARTHDATA_TOKEN
 # (not present in .env.example — see ARCHITECTURE.md "Environment Variables")
+# Set SESSION_SECRET (signs login cookies) before exposing the server:
+#   python -c "import secrets; print(secrets.token_urlsafe(32))"
+# API_KEY is optional: an admin-level key for scripts/curl (header X-API-Key).
+
+# 3b. Create accounts (no public sign-up; see DECISIONS.md D33)
+#     Needs migrations 027 and 028 (database/migrations/).
+python scripts/manage_users.py create admin --name "Lab Admin" --role admin
+python scripts/manage_users.py create budi --name "Budi Santoso"   # role: user
+python scripts/manage_users.py list
+# After the first admin exists, manage accounts in the browser: Accounts page
+# (accounts.html, admin only). Usernames may be emails (admin@lab.example).
+# Local testing only: python scripts/seed_dummy_users.py creates
+#   admin@datalab.test / admin123, user1@datalab.test and user2@datalab.test / user1234
+#   (refuses to run with DATALAB_ENV=production)
+# Visitors without an account can browse everything except downloading dataset ZIPs.
 
 # 4. Run
 uvicorn api.main:app --reload --host 0.0.0.0 --port 8000
 # http://localhost:8000      → landing page (web/index.html)
 # http://localhost:8000/app  → the application (web/app.html)
+# http://localhost:8000/models.html → Models page (static, built by scripts/build_models_content.py)
 # http://localhost:8000/docs → OpenAPI / Swagger
+
+# Or everything (DB + API) in Docker — see ARCHITECTURE.md "Docker":
+docker compose up -d --build
 ```
 
 ## Project Structure (Key Directories)
@@ -60,6 +79,8 @@ orbit-u-datalab/
 ├── etl/              # Pipeline modules (download, calibrate, filter, fuse),
 │                     # live_* (Live Monitoring), report_* (PDF report)
 ├── web/              # Vanilla HTML/JS/CSS + Leaflet: index.html (landing), app.html + app.js (app)
+│                     # models.html + models/ (Models page, built content)
+├── scripts/          # build_models_content.py, models_card_art.py, models_src/ (*.toml text, shots/*.png)
 ├── database/         # schema.sql + migrations/ (001–026)
 ├── config/           # config.json (mostly legacy), config_locations.json
 ├── tests/            # pytest suite

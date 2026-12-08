@@ -348,6 +348,10 @@ class DatasetItem(BaseModel):
     # dari nol -- tidak ada kolomnya di database, jadi nilainya berasal dari
     # payload pembuatan.
     last_config_source: int | None = None
+    # Pembuat dataset (migrasi 027). None = dataset lama / dibuat lewat API key.
+    # Sengaja nama tampilan saja, bukan username (endpoint ini publik).
+    created_by_id: int | None = None
+    created_by_name: str | None = None
     created_at: datetime
     updated_at: datetime
     model_config = {"from_attributes": True}

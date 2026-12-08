@@ -1,0 +1,38 @@
+# Hanya kode aplikasi yang masuk image (lihat COPY di Dockerfile). Daftar ini
+# menjaga build context tetap kecil dan memastikan rahasia tidak pernah ikut.
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+venv/
+**/__pycache__/
+*.pyc
+
+# Data dan keluaran runtime (dipasang sebagai volume, bukan dipanggang ke image)
+data/
+logs/
+logs_pipeline/
+checkpoints_pipeline/
+analytics/
+processed/
+temp/
+recovered_temp/
+
+# Riset, arsip, dan berkas kerja yang bukan bagian aplikasi
+PROSTEP/
+_arsip_PROSTEP/
+PROSTEP_DIB.zip
+_export_s1a_only/
+_*.py
+_*.csv
+*.ipynb
+old_ref/
+report/
+tests/
+DOCS/
+*.zip
+
+# Pengecualian: unduhan Starter Kit (dibangun scripts/build_starter_kit.py) adalah
+# berkas statis halaman publik web/starter-kit.html, jadi harus ikut ke image.
+!web/starter-kit/*.zip

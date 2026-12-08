@@ -1,0 +1,175 @@
+<!doctype html>
+<!-- web/starter-kit.html — Starter Kit download page. Public: no login, no /api
+     call except the public /api/health for the navbar's status dot.
+     Static text lives here; the data table and the component picker are
+     rendered by starter-kit.js from web/starter-kit/manifest.json, which
+     scripts/build_starter_kit.py builds from starter_kit/manifest.toml (the
+     kit's single source of truth). "Download full" is a static ZIP; "Download
+     selected" is assembled in the browser from web/starter-kit/files.json
+     (DOCS/DECISIONS.md D34). Navbar, type, buttons and footer come from
+     style.css and landing.css; tables and breadcrumb from models.css. The page
+     body is English only; the ID toggle translates the navbar and footer. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Starter Kit · Orbit-U</title>
+<meta name="description" content="Download the Orbit-U Starter Kit: notebooks and a small Python package that analyse and model floods on your own DataLab downloads, for any region. Time-series and pixel-map models, trained from scratch on your data.">
+<meta name="theme-color" content="#0A0E1A">
+<meta name="color-scheme" content="dark">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Orbit-U">
+<meta property="og:title" content="Orbit-U · Starter Kit">
+<meta property="og:description" content="Flood analysis and modelling on your own DataLab data. No data shipped, every model trained from scratch.">
+<meta property="og:image" content="assets/og-image.png">
+
+<link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png">
+<link rel="icon" type="image/webp" href="logo.webp">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+<link rel="manifest" href="site.webmanifest">
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css?v=lp43">
+<link rel="stylesheet" href="landing.css?v=lp31">
+<link rel="stylesheet" href="models.css?v=m27">
+<link rel="stylesheet" href="starter-kit.css?v=2">
+</head>
+<body class="landing kit">
+<a class="lp-skip" href="#main" data-i18n="skip">Skip to content</a>
+
+<div class="floatnav-zone">
+  <nav class="floatnav expanded" aria-label="Main">
+    <a class="floatnav-brand" href="./" aria-label="Orbit-U home">
+      <img class="brand-mark" src="logo.webp" alt="" width="32" height="32">
+      <span class="brand-text">
+        <span class="brand-name">ORBIT-U</span>
+        <span class="brand-sub">SENTINEL / MODIS / GPM</span>
+      </span>
+    </a>
+    <div class="floatnav-tabs" id="navTabs">
+      <a class="tab" href="./" data-i18n="nav.home">Home</a>
+      <a class="tab" href="app.html#create" data-i18n="nav.create" data-requires="user">Create Dataset</a>
+      <a class="tab" href="app.html#datasets" data-i18n="nav.catalog">Dataset Catalog</a>
+      <a class="tab" href="app.html#live" data-i18n="nav.live">Live Monitoring</a>
+      <a class="tab active" href="models.html" data-i18n="nav.models">Models</a>
+      <a class="tab" href="accounts.html" data-requires="admin">Accounts</a>
+    </div>
+    <div class="status" role="status" aria-live="polite" title="Connecting...">
+      <span class="status-dot" id="statusDot"></span>
+      <span id="statusLabel" class="status-label-text">Connecting...</span>
+    </div>
+    <button class="lp-lang" id="langToggle" type="button" aria-label="Bahasa Indonesia">ID</button>
+    <button type="button" class="floatnav-menu" aria-label="Open menu" aria-expanded="false" aria-controls="navTabs">
+      <span></span><span></span><span></span>
+    </button>
+  </nav>
+</div>
+
+<main class="lp kit-main" id="main" tabindex="-1">
+  <!-- ============================================================ hero -->
+  <section class="kit-hero" aria-labelledby="kitTitle">
+    <h1 class="lp-h1" id="kitTitle">Flood models on <span>your own</span> DataLab data</h1>
+    <p class="lp-lead kit-lead">Notebooks and a small Python package for analysing and modelling floods with
+      the datasets you download from DataLab, for any region. Point it at your downloads: it works out what
+      they contain, tells you what can run and why the rest cannot, and trains every model from scratch.</p>
+    <div class="lp-cta">
+      <a class="btn btn-primary lp-btn-lg kit-btn" id="dlFull" href="starter-kit/orbitu-starter-kit.zip" download>
+        <span class="kit-ico" data-icon="download"></span><span>Download full kit</span><span class="kit-size" id="fullSize"></span>
+      </a>
+      <a class="btn btn-ghost lp-btn-lg kit-btn" href="#pick">
+        <span class="kit-ico" data-icon="box"></span><span>Choose components</span>
+      </a>
+    </div>
+  </section>
+
+  <!-- ============================================================ tasks -->
+  <section class="kit-sec" aria-labelledby="tasksTitle">
+    <h2 class="lp-h2" id="tasksTitle">Model tersedia sesuai tujuannya</h2>
+    <div class="kit-tasks">
+      <article class="kit-task">
+        <h3>Time series</h3>
+        <p class="kit-q">How large will the flooded area be at the next satellite observation?</p>
+        <p class="kit-models">Persistence, same-track persistence, monthly climatology, Random Forest, SVR, LSTM, 1D-CNN</p>
+        <p class="kit-eval">MAE, RMSE, R², skill over persistence, block-bootstrap intervals, Diebold-Mariano tests, permutation importance</p>
+      </article>
+      <article class="kit-task">
+        <h3>Pixel map</h3>
+        <p class="kit-q">Which pixels will be water at the next observation?</p>
+        <p class="kit-models">Persistence, Random Forest, ContextCNN, Temporal Transformer</p>
+        <p class="kit-eval">PR-AUC on all and on changing pixels, F1, recall on new floods, spatial bootstrap intervals, fit diagnosis</p>
+      </article>
+    </div>
+  </section>
+
+<!-- ============================================================ data needs -->
+  <section class="kit-sec" aria-labelledby="needsTitle">
+    <h2 class="lp-h2" id="needsTitle">Kebutuhan data per komponen</h2>
+    <div class="mdl-table-wrap kit-table-wrap" id="needs">
+      <p class="mdl-loading">Loading…</p>
+    </div>
+  </section>
+
+  <!-- ============================================================ picker -->
+  <section class="kit-sec" id="pick" aria-labelledby="pickTitle" tabindex="-1">
+    <h2 class="lp-h2" id="pickTitle">Choose components</h2>
+    <p class="lp-section-lead">Tick what you want. What it depends on is ticked for you and marked; the kit core is
+      always included.</p>
+    <div class="kit-pick">
+      <div class="kit-pick-list" id="picker">
+        <p class="mdl-loading">Loading…</p>
+      </div>
+      <aside class="kit-sum" aria-labelledby="sumTitle">
+        <h3 id="sumTitle">Your download</h3>
+        <div class="kit-presets" role="group" aria-label="Presets" id="presets"></div>
+        <p class="kit-sum-line" id="sumLine" aria-live="polite"></p>
+        <p class="kit-sum-label">Notebooks</p>
+        <p class="kit-sum-nb" id="sumNb"></p>
+        <button class="btn btn-primary kit-btn kit-btn-block" id="dlSel" type="button" disabled>
+          <span class="kit-ico" data-icon="download"></span><span id="dlSelText">Download selected</span>
+        </button>
+        <p class="kit-sum-note" id="dlNote" role="status" aria-live="polite"></p>
+      </aside>
+    </div>
+  </section>
+
+  <!-- ============================================================ credits -->
+  <section class="kit-sec kit-credits" aria-labelledby="credTitle">
+    <h2 class="lp-h2" id="credTitle">Credits and licence</h2>
+    <p>The methods follow two Orbit-U studies, which you can walk through on the <a href="models.html">Models</a>
+      page: flood maps for Greater Jakarta (Jabodetabek) and flooded area of Lake Tempe in Wajo. The kit is a new,
+      general implementation: it contains none of their data, code paths or trained weights.</p>
+    <p>Released under the MIT licence (see <code>LICENSE</code> and <code>CREDITS.md</code> in the download).
+      Sentinel-1 data: ESA Copernicus. MODIS and GPM IMERG: NASA.</p>
+  </section>
+</main>
+
+<footer class="lp-footer">
+  <div class="lp-footer-brand">
+    <img src="logo.webp" alt="" width="28" height="28">
+    <div><strong>ORBIT-U</strong><span>The DataLab</span></div>
+  </div>
+  <nav class="lp-footer-col" aria-label="Product">
+    <p data-i18n="foot.product">Product</p>
+    <a href="app.html#create" data-i18n="nav.create">Create Dataset</a>
+    <a href="app.html#datasets" data-i18n="nav.catalog">Dataset Catalog</a>
+    <a href="app.html#live" data-i18n="nav.live">Live Monitoring</a>
+    <a href="models.html" data-i18n="nav.models">Models</a>
+    <a href="starter-kit.html" data-i18n="nav.kit">Starter Kit</a>
+  </nav>
+  <div class="lp-footer-col">
+    <p data-i18n="foot.credits">Data &amp; credits</p>
+    <span>Sentinel-1: ESA Copernicus</span>
+    <span>MODIS, GPM IMERG: NASA</span>
+    <span data-i18n="foot.code">Notebooks and apps: MIT licence, by their authors</span>
+  </div>
+  <p class="lp-footer-copy">© <span id="year">2026</span> Orbit-U · The DataLab</p>
+</footer>
+
+<script src="icons.js?v=2" defer></script>
+<script src="starter-kit.js?v=4" defer></script>
+<script src="nav-menu.js?v=1" defer></script>
+<script src="auth.js?v=12" defer></script>
+</body>
+</html>

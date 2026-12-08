@@ -65,7 +65,7 @@ def _product_to_schema(p: DataProduct) -> ProductItem:
         "products at one stage, e.g. ?tier=COG&source=MODIS. Old tier names are still accepted and filter the same artefacts."
     ),
 )
-async def list_products(
+def list_products(
     db:          DatabaseClient = Depends(get_db),
     scene_id:    int | None     = Query(None, description="Filter by scene_id"),
     tier:        str | None     = Query(None, description="RAW | ALIGNED | DESPECKLED | INDICES | ACCUMULATED | COG | FUSED"),
@@ -122,7 +122,7 @@ async def list_products(
     summary="Get product detail",
     description="Retrieve full metadata for a single data product.",
 )
-async def get_product(
+def get_product(
     product_id: int,
     db: DatabaseClient = Depends(get_db),
 ) -> ProductItem:
@@ -145,7 +145,7 @@ _MEDIA_TYPE_BY_FORMAT = {
     summary="Download product file",
     description="Stream the output file (fusion HDF5, filtered TIFF) for download.",
 )
-async def download_product(
+def download_product(
     product_id: int,
     db: DatabaseClient = Depends(get_db),
 ) -> FileResponse:
@@ -179,7 +179,7 @@ async def download_product(
     summary="Verify file integrity",
     description="Recompute SHA-256 and compare against stored hash. Detects file corruption.",
 )
-async def verify_product(
+def verify_product(
     product_id: int,
     db: DatabaseClient = Depends(get_db),
 ) -> IntegrityCheckResponse:

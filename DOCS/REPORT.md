@@ -8,8 +8,10 @@ What `GET /api/datasets/{id}/report` produces, where every number in it comes fr
 
 | Endpoint | Returns |
 |---|---|
-| `GET /api/datasets/{id}/report?force=false` | PDF, downloaded as `{slug}_report.pdf` |
+| `GET /api/datasets/{id}/report?force=false` | Engineering PDF, downloaded as `{slug}_report.pdf` |
 | `GET /api/datasets/{id}/report/json?force=false` | JSON export (same content as section 11), `{slug}_report.json` |
+| `…/report?audience=analyst` · `…/report/json?audience=analyst` | Data analyst report (see [Audience reports](#audience-reports)) |
+| `…/report?audience=weather` · `…/report/json?audience=weather` | Weather monitoring bulletin (see [Audience reports](#audience-reports)) |
 
 - Generated **synchronously** on request; no job, no polling.
 - Written to `data/datasets/{id}_{slug}/reports/report_{YYYYMMDDTHHMMSSZ}.pdf` with the `.json` next to it. The newest PDF is reused while its mtime is newer than `datasets.updated_at`; `force=true` always regenerates.
@@ -81,6 +83,37 @@ Labels: ≥ 90 Excellent, ≥ 75 Good, ≥ 60 Acceptable, otherwise Poor.
 ## JSON Export
 
 Top-level keys: `report_metadata` (including an `implementation` summary of what was rendered), `dataset`, `spatial_bounds`, `temporal_range`, `sources` (per source: enabled, processing levels, records in/out/loss %, unique acquisition dates, ascending/descending passes, quality metrics), `fusion_strategy`, `processing_levels`, `forecast` (`horizon_days`, rule, start/end, per-variable forecasts, `rain_outlook`, `flood_scenario`), `quality_scores`, `storage` (tier breakdown), `quality`, `warnings` (`source`, `severity`, `message`), `recommendations`.
+
+## Audience reports
+
+Besides the engineering report above (`audience=engineer`, the default and unchanged), two shorter reports are built from the same `ReportStats`, issues and forecasts (`ReportGenerator._prepare`). Code: `etl/report_analyst.py`, `etl/report_weather.py`, shared regulation/standard indices in `etl/report_rain_indices.py`; tests in `tests/test_report_rain_indices.py`. Rationale: DOCS/DECISIONS.md D31.
+
+**Rule: every category, threshold and statistical method cites an official regulation or a standard method.** What has no basis, or that the data cannot support, is not computed and the report says so.
+
+| # | Used for | Source | Taken from it |
+|---|---|---|---|
+| B1 | Status levels & colours | Peraturan BMKG No. 9/2022 (Peringatan Dini Cuaca Ekstrem), Pasal 7–11 | No warning / Waspada / Siaga / Awas; RGB green 102,255,51 · yellow 255,255,0 · orange 255,192,0 · red 255,0,0. Sets no mm thresholds. |
+| B2 | High-rainfall indicator | Peraturan BMKG No. 9/2019 (Peringatan Dini Iklim Ekstrim), Pasal 18–20 | Dasarian > 150 / 200 / 300 mm, month > 300 / 400 / 500 mm → Waspada / Siaga / Awas |
+| B3 | Meteorological drought indicator | Peraturan BMKG No. 9/2019, Pasal 5, 6, 15–17 | Day without rain = RR < 1 mm, counted back from the last observed day; ≥ 21 / 31 / 61 days; two dasarians < 20 mm → Waspada |
+| B4 | Daily intensity class | BMKG daily rainfall classification (BMKG daily rainfall monitoring page) | Light 0.5–20, moderate 20–50, heavy 50–100, very heavy 100–150, extreme > 150 mm/day (lower bound inclusive) |
+| B5 | Extreme indices | ETCCDI list of 27 core indices | Rx1day, Rx5day, SDII, R10mm, R20mm, R50mm (Rnnmm), CDD, CWD, PRCPTOT; wet day RR ≥ 1 mm. Computed over the dataset period, not per year. |
+| B6 | SPI — not computed | WMO-No. 1090 SPI User Guide | Needs ≥ 20–30 years of monthly values |
+| B7 | GPM limits | NASA IMERG V07 technical documentation / FAQ | Final ≈ 3.5 months latency (gauge-adjusted), Late ≈ 14 h |
+| B8 | MODIS flood classes & limits | NASA MCDWD User Guide Rev. D, Table 7 & §8.1 | 0 no water, 1 surface water, 2 recurring flood (not yet populated), 3 flood (unusual), 255 insufficient data; cloud/canopy/buildings hide water; flash floods usually missed |
+| B9 | Outliers | NIST/SEMATECH e-Handbook §1.3.5.17 (Iglewicz & Hoaglin 1993) | Modified z = 0.6745 (x − median)/MAD, \|Mz\| > 3.5 |
+| B10 | Trend | Mann-Kendall, Sen's slope, Hamed & Rao (1998); WMO/TD-No. 1013 | Hamed–Rao-corrected p-value used for the verdict, α = 0.05; n ≤ 10 marked (Gilbert 1987) |
+| B11 | Monthly completeness | WMO-No. 1203 (via WMO CLINO docs — secondary source) | Month incomplete if ≥ 11 days or ≥ 5 consecutive days missing |
+| B12 | Forecast skill | Existing `report_forecast.py` | 1 − MAE/MAE_naive |
+
+**Indicator, not a warning.** B2/B3 apply in the regulation to BMKG's multi-model probabilistic forecasts (probability > 70%). The bulletin applies them to *observed* GPM IMERG AOI-mean accumulations, so its status is an indicator computed with BMKG thresholds and is labelled "not an official BMKG warning" on page 1 and in the JSON.
+
+**Missing data is never guessed.** Rainfall is non-negative, so the sum over an incomplete dasarian/month is a lower bound: it can confirm a high-rainfall level ("≥ Waspada") but never "no warning". The dry-spell count stops at a day without data and is then reported as "≥ N days"; below 21 days that is "undetermined". The current status uses the dasarian/month that contains the last observed day, or the latest complete one when the running period is incomplete and below the thresholds.
+
+**Weather bulletin** (`audience=weather`, ~5 pages): 1 status bulletin (colour box, triggered rules with article numbers, undetermined items, disclaimer, data valid-to date); 2 last 14 days chart with BMKG class lines + last 7 days table (AOI mean and max pixel with B4 class, 72 h, 7 d, MODIS flood or "cloudy"); 3 dasarian and monthly totals against B2; 4 days without rain (B3) + CDD/CWD; 5 ETCCDI indices and five wettest days with MODIS response 0–3 days; 6 inundation (latest clear MODIS map with Table-7 classes, latest S1 VV as z-score — no dB water threshold, since none is standard — and the rain-driven flood scenario); 7 short statistical outlook; 8 limitations and references. JSON keys: `indicator_status`, `disclaimer`, `recent_days`, `dasarian`, `monthly`, `dry_spell`, `etccdi_period`, `extreme_events`, `inundation`, `outlook`, `caveats`, `references`.
+
+**Data analyst report** (`audience=analyst`, ~12 pages, with TOC): 1 fitness verdict (worst issue severity), variables available, recommended uses, caveats; 2 availability per source + B11 monthly completeness (GPM and MODIS ≥ 50% valid; not applied to S1, which is not daily); 3 variable dictionary (product, unit, resolution, definition — NDWI is McFeeters green/NIR); 4 descriptive statistics and Mann-Kendall/Sen trend per variable; 5 time series, monthly means, seasonal and daily-rain heatmaps; 6 Pearson + Spearman matrix with p and n, rain → flood lag 0–7 days; 7 modified-z outliers; 8 forecast summary; 9 limitations, data access and references. JSON keys: `fitness`, `availability`, `monthly_completeness`, `variables`, `descriptive`, `trends`, `correlations`, `lag_correlation_rain_to_flood`, `outliers`, `forecast`, `references`.
+
+`report_forecast.HEAVY_RAIN_MM = 20` is labelled "heavy rain" in the engineering report, but under B4 20 mm/day is the start of *moderate* rain (heavy starts at 50). The constant is unchanged; the weather bulletin labels it "≥ 20 mm (BMKG: moderate rain or heavier)".
 
 ## Deliberately Not Reported
 

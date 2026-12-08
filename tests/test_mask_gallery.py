@@ -72,19 +72,17 @@ def _write_layer(masks_dir, stem: str, stats: dict, manifest_name: str) -> None:
 
 
 class TestListing:
-    @pytest.mark.asyncio
-    async def test_empty_dataset_returns_200_not_404(self, data_root, monkeypatch):
+    def test_empty_dataset_returns_200_not_404(self, data_root, monkeypatch):
         """Dataset tanpa masks/ itu keadaan normal, bukan galat."""
         monkeypatch.setattr(
             api_datasets, "_mgr",
             lambda db: type("M", (), {"get_dataset": lambda s, i: {"name": DATASET_NAME}})(),
         )
-        out = await api_datasets.list_dataset_masks(DATASET_ID, db=None)
+        out = api_datasets.list_dataset_masks(DATASET_ID, db=None)
         assert out["layer_count"] == 0
         assert out["layers"] == []
 
-    @pytest.mark.asyncio
-    async def test_statistics_come_from_the_manifest_verbatim(
+    def test_statistics_come_from_the_manifest_verbatim(
         self, masks_dir, monkeypatch
     ):
         """Angkanya disalin dari manifest, tidak dihitung ulang di API."""
@@ -97,7 +95,7 @@ class TestListing:
             api_datasets, "_mgr",
             lambda db: type("M", (), {"get_dataset": lambda s, i: {"name": DATASET_NAME}})(),
         )
-        out = await api_datasets.list_dataset_masks(DATASET_ID, db=None)
+        out = api_datasets.list_dataset_masks(DATASET_ID, db=None)
 
         assert out["layer_count"] == 1
         layer = out["layers"][0]
@@ -105,8 +103,7 @@ class TestListing:
         assert layer["statistics"]["pct_sea"] == 16.7804
         assert layer["image_url"].endswith("/masks/land_distance.png")
 
-    @pytest.mark.asyncio
-    async def test_both_layers_are_listed_when_present(self, masks_dir, monkeypatch):
+    def test_both_layers_are_listed_when_present(self, masks_dir, monkeypatch):
         _write_layer(masks_dir, "land_distance", {"pct_sea": 16.78},
                      "manifest.json")
         _write_layer(masks_dir, "water_occurrence", {"pct_occurrence_ge_90": 17.42},
@@ -115,7 +112,7 @@ class TestListing:
             api_datasets, "_mgr",
             lambda db: type("M", (), {"get_dataset": lambda s, i: {"name": DATASET_NAME}})(),
         )
-        out = await api_datasets.list_dataset_masks(DATASET_ID, db=None)
+        out = api_datasets.list_dataset_masks(DATASET_ID, db=None)
 
         assert {l["key"] for l in out["layers"]} == {
             "land_distance", "water_occurrence"
@@ -128,8 +125,7 @@ class TestListing:
 class TestImageSafety:
     """`filename` datang dari URL, jadi diperlakukan sebagai masukan tak tepercaya."""
 
-    @pytest.mark.asyncio
-    async def test_non_png_is_rejected(self, masks_dir, monkeypatch):
+    def test_non_png_is_rejected(self, masks_dir, monkeypatch):
         monkeypatch.setattr(
             api_datasets, "_mgr",
             lambda db: type("M", (), {"get_dataset": lambda s, i: {"name": DATASET_NAME}})(),
@@ -137,11 +133,10 @@ class TestImageSafety:
         from fastapi import HTTPException
 
         with pytest.raises(HTTPException) as exc:
-            await api_datasets.get_mask_image(DATASET_ID, "land_distance.tif", db=None)
+            api_datasets.get_mask_image(DATASET_ID, "land_distance.tif", db=None)
         assert exc.value.status_code == 400
 
-    @pytest.mark.asyncio
-    async def test_path_component_is_rejected(self, masks_dir, monkeypatch):
+    def test_path_component_is_rejected(self, masks_dir, monkeypatch):
         monkeypatch.setattr(
             api_datasets, "_mgr",
             lambda db: type("M", (), {"get_dataset": lambda s, i: {"name": DATASET_NAME}})(),
@@ -149,11 +144,10 @@ class TestImageSafety:
         from fastapi import HTTPException
 
         with pytest.raises(HTTPException) as exc:
-            await api_datasets.get_mask_image(DATASET_ID, "../../secret.png", db=None)
+            api_datasets.get_mask_image(DATASET_ID, "../../secret.png", db=None)
         assert exc.value.status_code == 400
 
-    @pytest.mark.asyncio
-    async def test_missing_file_is_404(self, masks_dir, monkeypatch):
+    def test_missing_file_is_404(self, masks_dir, monkeypatch):
         monkeypatch.setattr(
             api_datasets, "_mgr",
             lambda db: type("M", (), {"get_dataset": lambda s, i: {"name": DATASET_NAME}})(),
@@ -161,5 +155,5 @@ class TestImageSafety:
         from fastapi import HTTPException
 
         with pytest.raises(HTTPException) as exc:
-            await api_datasets.get_mask_image(DATASET_ID, "tidak_ada.png", db=None)
+            api_datasets.get_mask_image(DATASET_ID, "tidak_ada.png", db=None)
         assert exc.value.status_code == 404

@@ -198,3 +198,121 @@ class TestReportEndpoint:
         resp = api_client.get(f"/api/datasets/{sample_dataset}/report?force=true")
         assert resp.status_code == 200
         assert resp.headers["content-type"] == "application/pdf"
+
+
+# -- laporan per audiens (analyst / weather) -------------------------------------
+
+def _synthetic_stats(dataset: dict):
+    """ReportStats buatan (90 hari) dengan GPM, MODIS dan S1 supaya semua
+    bagian laporan analyst/weather benar-benar terisi tanpa raster nyata."""
+    import math
+    from datetime import date, timedelta
+
+    from etl import report_stats as rs
+
+    start = date(2024, 1, 1)
+    days = [start + timedelta(days=i) for i in range(90)]
+    st = rs.ReportStats(period_start=start, period_end=days[-1], period_days=90)
+    # ~6 mm/hari: dasarian < 150 mm dan bulan < 300 mm (tidak memicu Pasal 18), satu hari 80 mm (hujan lebat).
+    rain = {d: max(0.0, 6 + 5 * math.sin(i / 5)) + (80.0 if i == 40 else 0.0) for i, d in enumerate(days)}
+    for d in days[-25:]:
+        rain[d] = 0.2  # akhir periode kering -> hari tanpa hujan >= 21 (Waspada, Pasal 15a)
+
+    def obs(day, band, v, valid=1.0, classes=None, vmax=None):
+        return rs.RasterObs(day=day, band=band, mean=v, std=0.1, min=0.0, max=vmax if vmax is not None else v,
+                            valid_frac=valid, classes=classes, pixels=100)
+
+    gpm = {"RAIN_24H": [], "RAIN_72H": [], "RAIN_7D": []}
+    for i, d in enumerate(days):
+        gpm["RAIN_24H"].append(obs(d, "RAIN_24H", rain[d], vmax=rain[d] * 1.8))
+        gpm["RAIN_72H"].append(obs(d, "RAIN_72H", sum(rain[days[j]] for j in range(max(0, i - 2), i + 1))))
+        gpm["RAIN_7D"].append(obs(d, "RAIN_7D", sum(rain[days[j]] for j in range(max(0, i - 6), i + 1))))
+    modis = {"FLOOD": [], "NDVI": [], "NDWI": []}
+    for i, d in enumerate(days):
+        if i % 3 == 0:
+            continue  # hari berawan / tidak ada data
+        f = 1.0 + 0.05 * rain[d]
+        modis["FLOOD"].append(obs(d, "FLOOD", f, valid=0.9 if i % 4 else 0.3,
+                                  classes={0: 0.9 - f / 100, 1: 0.1, 2: 0.0, 3: f / 100}))
+        modis["NDVI"].append(obs(d, "NDVI", 0.5 + 0.001 * i))
+        modis["NDWI"].append(obs(d, "NDWI", -0.2 + 0.002 * rain[d]))
+    st.raster = {"GPM": gpm, "MODIS": modis}
+    st.obs_dates = {"GPM": days, "MODIS": [o.day for o in modis["FLOOD"]], "SENTINEL1": days[::12]}
+    for d in days[::12]:
+        for band, base in (("VV", -9.0), ("VH", -16.0)):
+            st.s1_metrics.append({"scene_id": 1, "date": d, "orbit": "ASCENDING", "band": band,
+                                  "mean_db": base - 0.02 * rain[d], "std_db": 1.0, "min_db": -25.0, "max_db": 0.0,
+                                  "speckle": 0.2, "valid_frac": 0.99, "score": 90.0, "flag": "PASS",
+                                  "consistent": True, "product_identifier": "S1A_TEST", "linear": False})
+    st.nasa_products = {"GPM": ["GPM_3IMERGDF"], "MODIS": ["MCDWD_L3_NRT"]}
+    return st
+
+
+class TestAudienceReports:
+
+    @pytest.mark.parametrize("audience,headings", [
+        ("analyst", ("DATA ANALYST REPORT", "2. Data Availability", "4. Descriptive Statistics",
+                     "9. Methods, Limitations")),
+        ("weather", ("WEATHER MONITORING BULLETIN", "1. Status Bulletin", "3. Dasarian",
+                     "8. Data Limitations")),
+    ])
+    def test_audience_report_without_data(self, db_client, sample_dataset, audience, headings):
+        path = ReportGenerator(sample_dataset, db_client, audience).generate(force=True)
+        assert path.name.startswith(f"report-{audience}_")
+        text = _pdf_text(path)
+        for h in headings:
+            assert h in text
+        assert path.with_suffix(".json").exists()
+
+    def test_weather_bulletin_with_data(self, db_client, sample_dataset, monkeypatch):
+        import json
+
+        from etl import report_stats as rs
+
+        monkeypatch.setattr(rs, "collect", lambda db, ds_id, info: _synthetic_stats(info))
+        path = ReportGenerator(sample_dataset, db_client, "weather").generate(force=True)
+        text = " ".join(_pdf_text(path).split())  # baris PDF terpotong di tengah kalimat
+        assert "INDICATOR STATUS: WASPADA" in text
+        assert "Pasal 15a" in text
+        assert "not an official BMKG warning" in text
+        payload = json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))
+        assert payload["indicator_status"]["level"] == "Waspada"
+        assert payload["indicator_status"]["colour_rgb"] == [255, 255, 0]
+        assert payload["dry_spell"]["days"] == 25
+        assert payload["etccdi_period"]["Rx1day"] >= 80
+        assert payload["report_metadata"]["implementation"]["audience"] == "weather"
+
+    def test_analyst_report_with_data(self, db_client, sample_dataset, monkeypatch):
+        import json
+
+        from etl import report_stats as rs
+
+        monkeypatch.setattr(rs, "collect", lambda db, ds_id, info: _synthetic_stats(info))
+        path = ReportGenerator(sample_dataset, db_client, "analyst").generate(force=True)
+        text = _pdf_text(path)
+        for h in ("Mann-Kendall", "Hamed", "Relationships Between Variables", "Outliers", "INCOMPLETE"):
+            assert h in text
+        payload = json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))
+        assert payload["trends"] and payload["correlations"]
+        assert payload["outliers"]["by_variable"]["rain"]  # hari 80 mm terdeteksi
+        assert payload["monthly_completeness"]["MODIS"]
+
+    def test_cache_is_per_audience(self, db_client, sample_dataset):
+        eng = ReportGenerator(sample_dataset, db_client).generate(force=True)
+        time.sleep(0.05)
+        ana = ReportGenerator(sample_dataset, db_client, "analyst").generate()
+        assert ana != eng and ana.name.startswith("report-analyst_")
+        assert ReportGenerator(sample_dataset, db_client).generate() == eng
+
+    def test_unknown_audience_rejected(self, db_client, sample_dataset):
+        with pytest.raises(ReportGenerationError):
+            ReportGenerator(sample_dataset, db_client, "marketing")
+
+    def test_endpoint_audience(self, api_client, sample_dataset):
+        resp = api_client.get(f"/api/datasets/{sample_dataset}/report?audience=weather&force=true")
+        assert resp.status_code == 200
+        assert "_weather_report.pdf" in resp.headers["content-disposition"]
+        resp = api_client.get(f"/api/datasets/{sample_dataset}/report/json?audience=analyst")
+        assert resp.status_code == 200
+        assert resp.json()["report_metadata"]["audience"] == "analyst"
+        assert api_client.get(f"/api/datasets/{sample_dataset}/report?audience=marketing").status_code == 422

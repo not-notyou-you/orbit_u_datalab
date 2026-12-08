@@ -1,0 +1,117 @@
+<!doctype html>
+<!-- web/models.html — Models page: the two research notebooks built on DataLab's
+     fused HDF5 files, browsable by study -> stage -> model. Shares style.css and
+     landing.css (navbar, type, buttons, footer) with Home; page layout lives in
+     models.css and everything inside #view is rendered by models.js from the
+     static JSON in web/models/ (built by scripts/build_models_content.py).
+     Only /api call: the public /api/health for the navbar's status dot; the page
+     works without logging in or without the API (DOCS/DECISIONS.md D29, D32). -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Models · Orbit-U</title>
+<meta name="description" content="Two flood-prediction studies trained on Orbit-U's fused Sentinel-1, MODIS and GPM data, walked through stage by stage from the original notebooks: Greater Jakarta flood maps and Lake Tempe flooded area in Wajo.">
+<meta name="theme-color" content="#0A0E1A">
+<meta name="color-scheme" content="dark">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Orbit-U">
+<meta property="og:title" content="Orbit-U · Models built on the DataLab">
+<meta property="og:description" content="From fused satellite data to deployed flood models: two research notebooks, stage by stage.">
+<meta property="og:image" content="assets/og-image.png">
+
+<link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png">
+<link rel="icon" type="image/webp" href="logo.webp">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+<link rel="manifest" href="site.webmanifest">
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css?v=lp43">
+<link rel="stylesheet" href="landing.css?v=lp31">
+<link rel="stylesheet" href="models.css?v=m34">
+</head>
+<body class="landing models">
+<a class="lp-skip" href="#view" data-i18n="skip">Skip to content</a>
+
+<div class="floatnav-zone">
+  <nav class="floatnav expanded" aria-label="Main">
+    <a class="floatnav-brand" href="./" aria-label="Orbit-U home">
+      <img class="brand-mark" src="logo.webp" alt="" width="32" height="32">
+      <span class="brand-text">
+        <span class="brand-name">ORBIT-U</span>
+        <span class="brand-sub">SENTINEL / MODIS / GPM</span>
+      </span>
+    </a>
+    <div class="floatnav-tabs" id="navTabs">
+      <a class="tab" href="./" data-i18n="nav.home">Home</a>
+      <a class="tab" href="app.html#create" data-i18n="nav.create" data-requires="user">Create Dataset</a>
+      <a class="tab" href="app.html#datasets" data-i18n="nav.catalog">Dataset Catalog</a>
+      <a class="tab" href="app.html#live" data-i18n="nav.live">Live Monitoring</a>
+      <a class="tab active" href="models.html" aria-current="page" data-i18n="nav.models">Models</a>
+      <a class="tab" href="accounts.html" data-requires="admin">Accounts</a>
+    </div>
+    <div class="status" role="status" aria-live="polite" title="Connecting...">
+      <span class="status-dot" id="statusDot"></span>
+      <span id="statusLabel" class="status-label-text">Connecting...</span>
+    </div>
+    <button class="lp-lang" id="langToggle" type="button" aria-label="Bahasa Indonesia">ID</button>
+    <!-- Under 901px only (landing.css): the tabs open as a list from here; nav-menu.js -->
+    <button type="button" class="floatnav-menu" aria-label="Open menu" aria-expanded="false" aria-controls="navTabs">
+      <span></span><span></span><span></span>
+    </button>
+  </nav>
+</div>
+
+<main class="lp mdl" id="main">
+  <nav class="mdl-crumbs" id="crumbs" aria-label="Breadcrumb"></nav>
+  <div id="view" tabindex="-1" aria-live="polite">
+    <p class="mdl-loading" data-i18n="loading">Loading…</p>
+    <noscript><p class="mdl-loading">This page needs JavaScript to show the notebooks.</p></noscript>
+  </div>
+  <!-- Starter Kit: the same kinds of models, rebuilt to run on anyone's DataLab downloads (starter-kit.html). -->
+  <aside class="mdl-kitcta" aria-labelledby="kitCtaTitle">
+    <!-- Decorative 1:1 card cycling through the kit's stages every 1.5 s (models.js). -->
+    <div class="kc-sq" id="kcSq" aria-hidden="true">
+      <div class="kc-sq-head"><span class="kc-sq-n" id="kcN">01</span><span class="kc-sq-of" id="kcOf">/ 08</span><b class="kc-sq-name" id="kcName">Check data</b></div>
+      <div class="kc-sq-body" id="kcBody"><span class="kc-sq-ico" id="kcIco"></span></div>
+      <div class="kc-sq-bar"><i id="kcBar"></i></div>
+    </div>
+    <div class="kc-copy">
+      <h2 class="mdl-kitcta-t" id="kitCtaTitle" data-i18n="kit.title">Run these models on your own data</h2>
+      <p class="mdl-kitcta-d" data-i18n="kit.desc">The Starter Kit rebuilds both studies' methods for any region and any DataLab download: baselines, Random Forest, deep models and an honest evaluation, trained from scratch on your machine.</p>
+      <a class="btn btn-primary mdl-kitcta-btn" href="starter-kit.html" data-i18n="kit.cta">Get the Starter Kit</a>
+    </div>
+  </aside>
+</main>
+
+<div class="mdl-tip" id="tip" role="tooltip" hidden></div>
+
+<footer class="lp-footer">
+  <div class="lp-footer-brand">
+    <img src="logo.webp" alt="" width="28" height="28">
+    <div><strong>ORBIT-U</strong><span>The DataLab</span></div>
+  </div>
+  <nav class="lp-footer-col" aria-label="Product">
+    <p data-i18n="foot.product">Product</p>
+    <a href="app.html#create" data-i18n="nav.create">Create Dataset</a>
+    <a href="app.html#datasets" data-i18n="nav.catalog">Dataset Catalog</a>
+    <a href="app.html#live" data-i18n="nav.live">Live Monitoring</a>
+    <a href="models.html" data-i18n="nav.models">Models</a>
+    <a href="starter-kit.html" data-i18n="nav.kit">Starter Kit</a>
+  </nav>
+  <div class="lp-footer-col">
+    <p data-i18n="foot.credits">Data &amp; credits</p>
+    <span>Sentinel-1: ESA Copernicus</span>
+    <span>MODIS, GPM IMERG: NASA</span>
+    <span data-i18n="foot.code">Notebooks and apps: MIT licence, by their authors</span>
+  </div>
+  <p class="lp-footer-copy">© <span id="year">2026</span> Orbit-U · The DataLab</p>
+</footer>
+
+<script src="models.js?v=m22" defer></script>
+<script src="nav-menu.js?v=1" defer></script>
+<script src="auth.js?v=12" defer></script>
+</body>
+</html>

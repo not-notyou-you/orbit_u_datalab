@@ -23,6 +23,11 @@ load_dotenv()
 # Test tidak boleh melanjutkan job produksi saat lifespan API berjalan.
 os.environ["AUTO_RESUME_JOBS"] = "false"
 
+# Key API khusus test (api/auth.py). Ditimpa di sini, bukan dibaca dari .env,
+# supaya test tidak bergantung pada -- atau membocorkan -- key produksi.
+# TestClient di fixture API mengirimkannya lewat header X-API-Key.
+os.environ["API_KEY"] = "test-api-key-0123456789abcdef"
+
 
 @pytest.fixture(scope="session", autouse=True)
 def _isolate_output_dirs(tmp_path_factory):
@@ -251,6 +256,6 @@ def api_client(db_client):
     from api.main import app, get_db
 
     app.dependency_overrides[get_db] = lambda: db_client
-    client = TestClient(app)
+    client = TestClient(app, headers={"X-API-Key": os.environ["API_KEY"]})
     yield client
     app.dependency_overrides.clear()

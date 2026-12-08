@@ -1,0 +1,538 @@
+# Models page: Wajo study (watch_wajo/the_notebook.ipynb, 135 cells, CRISP-DM order).
+# Read by scripts/build_models_content.py. Cell numbers are 0-based notebook
+# indices. Text here is hand-written; every notebook cell is extracted as is,
+# apart from the scrubbing rules below.
+
+app_url = "https://watchwajo.streamlit.app/"
+title.id = "Watch Wajo"
+title.en = "Watch Wajo"
+region.id = "Kabupaten Wajo, Sulawesi Selatan (Danau Tempe)"
+region.en = "Wajo Regency, South Sulawesi (Lake Tempe)"
+predicts.id = "Luas genangan (km²) pada observasi Sentinel-1 berikutnya"
+predicts.en = "Flooded area (km²) at the next Sentinel-1 observation"
+data_note.id = "255 file fusi HDF5 DataLab, Januari 2023 – Desember 2025; 166 tanggal dipakai setelah filter orbit."
+data_note.en = "255 DataLab fusion HDF5 files, January 2023 – December 2025; 166 dates kept after the orbit filter."
+
+[card]
+model = "1D-CNN"
+model_note.id = "seed 43, lookback 6 observasi"
+model_note.en = "seed 43, lookback of 6 observations"
+metric_label.id = "MAE uji model yang dipakai aplikasi"
+metric_label.en = "Test MAE of the model the app runs"
+metric_value = 33.64
+metric_digits = 2
+metric_unit = "km²"
+metric_sub.id = "R² 0,292 · galat ±47% lebih kecil daripada persistence"
+metric_sub.en = "R² 0.292 · error ~47% smaller than persistence"
+
+# ---------------------------------------------------------------- scrubbing
+# Section 7 was written to answer review comments; on the page it is "further
+# analysis". The folder/variable names carry the old word, so they are renamed
+# consistently in the page and in the downloadable copy (the notebook in the
+# watch_wajo repo is unchanged).
+[[replace]]
+from = "REVISI"
+to = "LANJUTAN"
+[[replace]]
+from = "Revisi"
+to = "Lanjutan"
+[[replace]]
+from = "revisi"
+to = "lanjutan"
+
+[[title_rules]]
+pattern = '\s*\(poin [^)]*\)'
+to = ""
+[[title_rules]]
+pattern = '^Analisis Tambahan untuk Lanjutan$'
+to = "Analisis Lanjutan"
+[[title_rules]]
+pattern = '\s+untuk memperbarui draft$'
+to = ""
+
+# Intro of section 7: same content without the review-comment bookkeeping
+# (who asked, and which comment number each subsection answers).
+[cell_override.104]
+source = """# 7. Analisis Lanjutan
+
+Bagian ini menambahkan analisis ketahanan hasil **tanpa mengubah sel 0 sampai 6**. Jalankan seluruh notebook dari atas sampai bagian 6 seperti biasa, lalu jalankan bagian 7 secara berurutan. Semua tabel disimpan di `hasil/lanjutan/`.
+
+Bagian 7 memanggil ulang fungsi yang sudah ada (`siapkan`, `latih_dl`, `prediksi_dl`, `total_per_tanggal`, `sampel_konfigurasi`, `pasangan_track`, `luas_ambang`). Untuk rolling-origin, sensitivitas ambang, dan skenario ketat, beberapa variabel global (`IDX_TRAIN`, `Y_TOTAL`, `DATA_STRATEGI`, `FITUR_TARGET`) **diganti sementara** lalu dikembalikan ke nilai aslinya, sehingga hasil bagian 1 sampai 6 tidak berubah.
+"""
+
+# ---------------------------------------------------------------- stages
+[[stages]]
+slug = "problem"
+n = 1
+chapters = "Bab 1"
+summary.id = """Danau Tempe di Kabupaten Wajo meluas dan menyusut sangat besar antarmusim, dan saat meluas genangannya masuk ke permukiman dan sawah. Studi ini memprediksi **luas genangan (km²) pada observasi Sentinel-1 berikutnya** dari riwayat observasi radar, curah hujan GPM, dan indeks vegetasi/air MODIS.
+
+Dua pertanyaan penelitian: (1) mana yang lebih akurat, LSTM atau 1D-CNN; (2) apakah deep learning lebih akurat daripada model konvensional (Random Forest, SVR) dan baseline sederhana. Sebuah model dianggap bermanfaat bila galatnya lebih kecil daripada tebakan "sama seperti observasi terakhir" (persistence)."""
+summary.en = """Lake Tempe in Wajo Regency grows and shrinks dramatically between seasons, and when it grows the water reaches homes and rice fields. This study predicts the **flooded area (km²) at the next Sentinel-1 observation** from past radar observations, GPM rainfall and MODIS vegetation/water indices.
+
+Two research questions: (1) which is more accurate, LSTM or 1D-CNN; (2) is deep learning more accurate than conventional models (Random Forest, SVR) and simple baselines? A model counts as useful only if its error is smaller than the guess "same as the last observation" (persistence)."""
+points = [
+  { id = "Data: 255 file fusi HDF5 dari Orbit-U DataLab (Sentinel-1 VV/VH, MODIS, GPM IMERG), 2023–2025", en = "Data: 255 fusion HDF5 files from Orbit-U DataLab (Sentinel-1 VV/VH, MODIS, GPM IMERG), 2023–2025" },
+  { id = "Kriteria berhasil: skill score > 0 terhadap persistence; beda antarmodel diuji Diebold-Mariano (α = 0,05)", en = "Success criterion: skill score > 0 against persistence; model differences tested with Diebold-Mariano (α = 0.05)" },
+  { id = "Batasan: luas \"aktual\" adalah hasil deteksi SAR, bukan pengukuran lapangan", en = "Limitation: the \"actual\" area is a SAR detection, not a field measurement" },
+]
+[[stages.blocks]]
+cells = "0"
+anchor = "judul"
+chapter = ""
+title = "Judul dan kerangka notebook"
+merge = true
+[[stages.blocks]]
+cells = "3"
+
+[[stages]]
+slug = "data"
+n = 2
+chapters = "Bab 2.1–2.25"
+summary.id = """Dari 255 file, **166 tanggal** dipakai: orbit 61 dibuang karena hanya mencakup sekitar 55–65% wilayah. Temuan terpenting adalah **bias antarlintasan**: orbit 134 rata-rata melihat genangan sekitar 60 km² lebih luas daripada orbit 112, dan karena keduanya bergantian, deret luas genangan menjadi bergerigi.
+
+Luas genangan jelas musiman (median 333 km² di musim hujan vs 259 km² di kemarau), stasioner, dan merespons hujan 7 hari dengan jeda sekitar **4 minggu**, sesuai limpasan DAS hulu yang tiba terlambat. Dua scene secara fisik mustahil (badan air inti danau hampir tidak terdeteksi) dan menjadi dasar kontrol kualitas di tahap berikutnya."""
+summary.en = """Of 255 files, **166 dates** are used: orbit 61 is dropped because it covers only about 55–65% of the area. The key finding is a **bias between satellite tracks**: orbit 134 sees on average about 60 km² more water than orbit 112, and because the two alternate, the flooded-area series looks saw-toothed.
+
+Flooded area is clearly seasonal (median 333 km² in the wet season vs 259 km² in the dry season), stationary, and responds to 7-day rainfall with a lag of about **4 weeks**, consistent with upstream runoff arriving late. Two scenes are physically impossible (the lake's core water body is barely detected); they motivate the quality control in the next stage."""
+[[stages.blocks]]
+cells = "4-54"
+
+[[stages]]
+slug = "prep"
+n = 3
+chapters = "Bab 3.1–3.7 (+ Bab 0 Setup)"
+summary.id = """Tugasnya **one-step-ahead**: memprediksi luas pada observasi berikutnya tanpa pernah melihat citra radar tanggal itu. Langkah utamanya:
+
+- ambang air **dikalibrasi per orbit** agar dua lintasan sebanding;
+- scene yang gagal deteksi dibuang dengan aturan objektif (4 dari 166);
+- data dibagi **kronologis 70/15/15** (106 / 23 / 23 sampel);
+- fitur mencakup riwayat luas, statistik radar, hujan GPM, MODIS, jadwal akuisisi, dan musim.
+
+Strategi satu deret untuk seluruh wilayah (AOI) mengalahkan strategi per blok di data validasi, sehingga dipakai untuk semua model."""
+summary.en = """The task is **one-step-ahead**: predict the area at the next observation without ever seeing that date's radar image. Main steps:
+
+- the water threshold is **calibrated per orbit** so the two tracks are comparable;
+- scenes where detection failed are removed by an objective rule (4 of 166);
+- data are split **chronologically 70/15/15** (106 / 23 / 23 samples);
+- features cover past area, radar statistics, GPM rainfall, MODIS, acquisition schedule and season.
+
+A single series for the whole area (AOI) beat a per-block strategy on validation data, so all models use it."""
+[[stages.blocks]]
+cells = "55-68"
+[[stages.blocks]]
+cells = "1-2"
+merge = true
+aux = true
+anchor = "0"
+chapter = "0"
+title = "Setup notebook: konstanta dan pustaka"
+
+[[stages]]
+slug = "modeling"
+n = 4
+chapters = "Bab 4.1–4.6"
+summary.id = """Tujuh model dibandingkan dengan masukan yang setara: tiga **baseline**, dua model **konvensional** (Random Forest, SVR), dan dua **deep learning** (LSTM, 1D-CNN). Model konvensional dituning dengan pencarian acak dan validasi silang kronologis. LSTM dan 1D-CNN dituning bersama (16 konfigurasi × 3 seed), lalu dilatih ulang dengan 5 seed; prediksi kelima seed dirata-ratakan menjadi **ensembel**.
+
+Lookback terpilih: Random Forest dan SVR 4 observasi, LSTM 10, 1D-CNN 6. Pilih kartu model untuk melihat konsep, fitur, arsitektur, pelatihan, hasil, dan keterbatasannya."""
+summary.en = """Seven models are compared on equivalent inputs: three **baselines**, two **conventional** models (Random Forest, SVR) and two **deep learning** models (LSTM, 1D-CNN). Conventional models are tuned by random search with chronological cross-validation. LSTM and 1D-CNN are tuned together (16 configurations × 3 seeds), then retrained with 5 seeds; the five predictions are averaged into an **ensemble**.
+
+Selected lookback: Random Forest and SVR 4 observations, LSTM 10, 1D-CNN 6. Pick a model card to see its concept, features, architecture, training, results and limitations."""
+[[stages.blocks]]
+cells = "69-80"
+
+[[stages]]
+slug = "evaluation"
+n = 5
+chapters = "Bab 5.1–5.9"
+summary.id = """Pada 23 tanggal uji (5 Agustus – 27 Desember 2025), **1D-CNN ensembel** mencatat galat terkecil (MAE 31,70 km², R² 0,336), disusul LSTM (32,43 km²). Selisihnya kecil: uji Diebold-Mariano tidak menemukan perbedaan signifikan antara LSTM dan 1D-CNN, maupun antara deep learning dan Random Forest.
+
+Yang jelas: keempat model terlatih **mengungguli persistence secara signifikan**, dengan galat sekitar separuhnya. Ketiga baseline punya R² negatif, artinya lebih buruk daripada menebak rata-rata."""
+summary.en = """On 23 test dates (5 August – 27 December 2025), the **1D-CNN ensemble** has the smallest error (MAE 31.70 km², R² 0.336), followed by LSTM (32.43 km²). The gap is small: the Diebold-Mariano test finds no significant difference between LSTM and 1D-CNN, nor between deep learning and Random Forest.
+
+What is clear: all four trained models **beat persistence significantly**, with about half its error. All three baselines have negative R², i.e. worse than guessing the mean."""
+[[stages.blocks]]
+cells = "81-98"
+
+[[stages]]
+slug = "deployment"
+n = 6
+chapters = "Bab 6"
+summary.id = """Notebook ini sendiri tidak mencakup deployment (dicatat sebagai batasan penelitian). Bab 6 menguji fungsi `prediksi_tanggal` pada tanggal acak dengan aturan yang sama seperti saat pelatihan: hanya observasi sebelum tanggal itu yang dipakai.
+
+Aplikasi **Watch Wajo** memakai satu 1D-CNN (seed 43, lookback 6) yang diekspor sebagai TorchScript. Pengguna mengisi atau mengunggah riwayat observasi, lalu aplikasi memprakirakan luas genangan berikutnya beserta status. Setiap kali dibuka, aplikasi memverifikasi model terhadap `verify.json` yang dicatat saat ekspor."""
+summary.en = """The notebook itself does not cover deployment (listed as a limitation). Chapter 6 tests the `prediksi_tanggal` function on random dates under the same rules as training: only observations before that date are used.
+
+The **Watch Wajo** app runs a single 1D-CNN (seed 43, lookback 6) exported as TorchScript. Users enter or upload a history of observations and the app forecasts the next flooded area with a status level. Each time it starts, the app verifies the model against the `verify.json` recorded at export."""
+points = [
+  { id = "Model aplikasi: 1D-CNN seed 43 · MAE uji 33,64 km² · RMSE 44,52 km² · R² 0,292 · skill 0,469", en = "App model: 1D-CNN seed 43 · test MAE 33.64 km² · RMSE 44.52 km² · R² 0.292 · skill 0.469" },
+  { id = "Status: Waspada ≥ 262 km², Bahaya ≥ 383 km² (ambang di meta.json aplikasi)", en = "Status: Alert ≥ 262 km², Danger ≥ 383 km² (thresholds in the app's meta.json)" },
+  { id = "Prakiraan beberapa langkah bersifat rekursif dan memakai hujan rata-rata bulanan", en = "Multi-step forecasts are recursive and use monthly mean rainfall" },
+]
+[[stages.blocks]]
+cells = "99-103"
+
+[[stages]]
+slug = "advanced"
+n = 7
+chapters = "Bab 7.0–7.14"
+summary.id = """Bab ini menguji ketahanan hasil utama tanpa mengubah bab 0–6: alur jumlah data, bukti tidak ada kebocoran data, metrik per jeda dan orbit, uji Diebold-Mariano lengkap dengan effect size, biaya inferensi, ablasi lookback, rolling-origin, kepentingan per kelompok fitur, skenario prediksi ketat, dan sensitivitas ambang air.
+
+Kesimpulan utama bertahan: pada **setiap lookback** (4, 6, 10) 1D-CNN unggul tipis atas LSTM, sekitar 2 km², tetapi tidak signifikan. Rolling-origin menunjukkan galat periode uji yang lebih awal lebih besar (MAE sekitar 40–46 km²) dan tidak ada pemenang yang konsisten di sana."""
+summary.en = """This chapter stress-tests the main results without touching chapters 0–6: data counts, evidence of no data leakage, metrics by gap and orbit, a full Diebold-Mariano test with effect sizes, inference cost, a lookback ablation, rolling-origin evaluation, feature-group importance, a strict prediction scenario and water-threshold sensitivity.
+
+The main conclusion holds: at **every lookback** (4, 6, 10) 1D-CNN edges out LSTM by about 2 km², but not significantly. Rolling-origin shows larger errors on earlier test periods (MAE about 40–46 km²) with no consistent winner there."""
+[[stages.blocks]]
+cells = "104-134"
+
+# ---------------------------------------------------------------- results
+[results]
+primary = "mae"
+period.id = "23 tanggal uji, 5 Agustus – 27 Desember 2025 (Bab 5.1, output sel 82)"
+period.en = "23 test dates, 5 August – 27 December 2025 (chapter 5.1, cell 82 output)"
+ci_note.id = "Garis tipis: selang kepercayaan 95% MAE dari moving block bootstrap (Bab 5.5)."
+ci_note.en = "Thin line: 95% confidence interval of MAE from a moving block bootstrap (chapter 5.5)."
+[[results.columns]]
+key = "mae"
+label = "MAE (km²)"
+better = "low"
+digits = 2
+[[results.columns]]
+key = "rmse"
+label = "RMSE (km²)"
+better = "low"
+digits = 2
+[[results.columns]]
+key = "r2"
+label = "R²"
+better = "high"
+digits = 3
+[[results.columns]]
+key = "skill"
+label = "Skill MAE"
+better = "high"
+digits = 3
+
+[[results.rows]]
+model = "Persistence"
+slug = "baseline"
+kind = "baseline"
+mae = 63.38
+rmse = 73.69
+r2 = -0.939
+skill = 0.0
+ci = [46.42, 82.09]
+[[results.rows]]
+model = "Persistence sama-track"
+slug = "baseline"
+kind = "baseline"
+mae = 49.40
+rmse = 62.11
+r2 = -0.377
+skill = 0.221
+ci = [33.43, 66.76]
+[[results.rows]]
+model = "Klimatologi bulanan"
+slug = "baseline"
+kind = "baseline"
+mae = 47.90
+rmse = 58.09
+r2 = -0.205
+skill = 0.244
+ci = [32.46, 63.75]
+[[results.rows]]
+model = "Random Forest"
+slug = "rf"
+kind = "conventional"
+mae = 34.20
+rmse = 45.61
+r2 = 0.257
+skill = 0.460
+ci = [23.58, 46.11]
+[[results.rows]]
+model = "SVR"
+slug = "svr"
+kind = "conventional"
+mae = 34.64
+rmse = 46.57
+r2 = 0.226
+skill = 0.453
+ci = [24.55, 48.38]
+[[results.rows]]
+model = "LSTM (ensembel)"
+slug = "lstm"
+kind = "dl"
+mae = 32.43
+rmse = 43.48
+r2 = 0.325
+skill = 0.488
+ci = [21.38, 46.36]
+[[results.rows]]
+model = "1D-CNN (ensembel)"
+slug = "cnn1d"
+kind = "dl"
+mae = 31.70
+rmse = 43.14
+r2 = 0.336
+skill = 0.500
+ci = [21.69, 45.71]
+deployed = true
+
+[[significance]]
+id = "LSTM vs 1D-CNN: p = 0,818, tidak berbeda signifikan (RQ1)."
+en = "LSTM vs 1D-CNN: p = 0.818, not significantly different (RQ1)."
+[[significance]]
+id = "Deep learning terbaik (1D-CNN) vs konvensional terbaik (Random Forest): p = 0,486, tidak berbeda signifikan (RQ2)."
+en = "Best deep learning (1D-CNN) vs best conventional (Random Forest): p = 0.486, not significantly different (RQ2)."
+[[significance]]
+id = "Random Forest, SVR, LSTM, dan 1D-CNN masing-masing mengungguli persistence secara signifikan (p = 0,015–0,029)."
+en = "Random Forest, SVR, LSTM and 1D-CNN each beat persistence significantly (p = 0.015–0.029)."
+[[significance]]
+id = "1D-CNN vs persistence sama-track: p = 0,074, belum signifikan pada α = 0,05."
+en = "1D-CNN vs same-track persistence: p = 0.074, not significant at α = 0.05."
+
+[decision]
+id = """**Model terpilih: 1D-CNN.** Galatnya terkecil di data uji dan konsisten unggul tipis atas LSTM pada semua lookback (Bab 7.7), dengan parameter tiga kali lebih sedikit (7.425 vs 24.385). Keunggulannya atas LSTM dan Random Forest tidak signifikan secara statistik, jadi pilihan ini didasarkan pada akurasi rata-rata dan bobot model, bukan bukti keunggulan mutlak. Aplikasi memakai satu model seed 43 (MAE uji 33,64 km²), bukan ensembel lima seed."""
+en = """**Selected model: 1D-CNN.** It has the smallest test error and edges out LSTM at every lookback (chapter 7.7), with three times fewer parameters (7,425 vs 24,385). Its advantage over LSTM and Random Forest is not statistically significant, so the choice rests on average accuracy and model size, not on proof of superiority. The app runs a single seed-43 model (test MAE 33.64 km²), not the five-seed ensemble."""
+
+# ---------------------------------------------------------------- models
+[[models]]
+slug = "baseline"
+name = "Baseline"
+kind = "baseline"
+card.id = "Tiga tebakan sederhana: persistence, persistence sama-track, klimatologi bulanan."
+card.en = "Three simple guesses: persistence, same-track persistence, monthly climatology."
+rows = ["Persistence", "Persistence sama-track", "Klimatologi bulanan"]
+
+[models.steps.concept]
+text.id = """Tiga tebakan tanpa pembelajaran yang menjadi batas bawah:
+
+- **Persistence**: luas = luas observasi sebelumnya.
+- **Persistence sama-track**: luas = observasi terakhir dari orbit yang sama. Ini pembanding yang adil untuk data dengan dua lintasan bergantian.
+- **Klimatologi bulanan**: rata-rata luas per bulan kalender dari data latih.
+
+Model lain baru dianggap bermanfaat bila galatnya lebih kecil daripada persistence."""
+text.en = """Three guesses with no learning, serving as the floor:
+
+- **Persistence**: area = area at the previous observation.
+- **Same-track persistence**: area = last observation from the same orbit, a fair reference when two tracks alternate.
+- **Monthly climatology**: mean area per calendar month in the training data.
+
+Other models count as useful only if their error is below persistence."""
+cells = [{ cell = 69 }]
+[models.steps.input]
+text.id = "Hanya riwayat luas genangan, orbit observasi, dan bulan kalender. Tidak memakai hujan, statistik radar, maupun MODIS."
+text.en = "Only past flooded area, the observation's orbit and the calendar month. No rainfall, radar statistics or MODIS."
+[models.steps.architecture]
+text.id = "Tidak ada parameter terlatih. Klimatologi bulanan adalah 12 rata-rata; bulan tanpa data latih memakai rata-rata keseluruhan."
+text.en = "No trained parameters. Monthly climatology is 12 means; a month without training data uses the overall mean."
+[models.steps.training]
+text.id = "Tidak ada pelatihan. Di data validasi, klimatologi bulanan paling baik (MAE 39,99 km²), disusul persistence (47,49 km²) dan persistence sama-track (51,47 km²)."
+text.en = "No training. On validation data monthly climatology does best (MAE 39.99 km²), then persistence (47.49 km²) and same-track persistence (51.47 km²)."
+cells = [{ cell = 70 }]
+[models.steps.results]
+text.id = """Di data uji: klimatologi 47,90 km², persistence sama-track 49,40 km², persistence 63,38 km². R² ketiganya negatif. Persistence adalah titik nol *skill score*: skill 0,5 berarti galat model separuh galat persistence.
+
+Persistence sama-track dan klimatologi tidak berbeda signifikan dari persistence (DM p = 0,36 dan 0,18)."""
+text.en = """On test data: climatology 47.90 km², same-track persistence 49.40 km², persistence 63.38 km². All three have negative R². Persistence is the zero point of the *skill score*: a skill of 0.5 means half of persistence's error.
+
+Same-track persistence and climatology are not significantly better than persistence (DM p = 0.36 and 0.18)."""
+cells = [{ cell = 82, out = [0] }, { cell = 92 }]
+[models.steps.tradeoffs]
+text.id = """**Kelebihan:** transparan, tanpa pelatihan, dan memberi patokan yang jujur.
+
+**Keterbatasan:** tidak bisa mengantisipasi perubahan. Persistence sangat terpengaruh bias antarorbit karena observasi sebelumnya hampir selalu berasal dari lintasan lain; itu sebabnya galatnya terbesar."""
+text.en = """**Strengths:** transparent, no training, an honest yardstick.
+
+**Limitations:** cannot anticipate change. Persistence suffers most from the bias between orbits because the previous observation almost always comes from the other track, hence its large error."""
+
+[[models]]
+slug = "rf"
+name = "Random Forest"
+kind = "conventional"
+card.id = "Ansambel pohon keputusan pada fitur tabular; model konvensional terbaik."
+card.en = "Ensemble of decision trees on tabular features; best conventional model."
+rows = ["Random Forest"]
+
+[models.steps.concept]
+text.id = "Random Forest menggabungkan ratusan pohon keputusan yang dilatih pada sampel acak. Ia menangkap hubungan non-linear dan interaksi antarfitur tanpa perlu menyamakan skala, sehingga menjadi wakil model konvensional yang kuat untuk data tabular berukuran kecil."
+text.en = "Random Forest combines hundreds of decision trees trained on random samples. It captures non-linear relations and feature interactions without scaling, making it a strong conventional representative for small tabular data."
+cells = [{ cell = 71 }]
+[models.steps.input]
+text.id = "Versi tabular dari masukan yang sama dengan model deep learning: L langkah riwayat × 8 fitur diratakan menjadi kolom, ditambah 19 fitur tanggal target. Dengan lookback 4 ada 51 kolom. Sampel diberi bobot luas blok."
+text.en = "A tabular version of the same input the deep learning models see: L history steps × 8 features flattened into columns, plus 19 target-date features. With a lookback of 4 that is 51 columns. Samples are weighted by block area."
+cells = [{ cell = 61 }, { cell = 62 }]
+[models.steps.architecture]
+facts = [
+  { label = "n_estimators", value = "200" },
+  { label = "min_samples_leaf", value = "2" },
+  { label = "max_features", value = "0.3" },
+  { label = "max_depth", value = "None" },
+  { label = "Lookback", value = "4" },
+  { label.id = "Jumlah node pohon", label.en = "Total tree nodes", value = 11502 },
+]
+cells = [{ cell = 96, out = [1], grep = "^Hiperparameter RF" }]
+[models.steps.training]
+text.id = "Untuk tiap lookback (4, 6, 10), `RandomizedSearchCV` mencari hiperparameter dengan validasi silang kronologis (`TimeSeriesSplit` pada tanggal unik) di dalam data latih. Lookback lalu dipilih dari MAE validasi: L = 4 (39,15 km²). Fit final butuh 0,13 detik."
+text.en = "For each lookback (4, 6, 10), `RandomizedSearchCV` searches hyperparameters with chronological cross-validation (`TimeSeriesSplit` over unique dates) inside the training data. The lookback is then chosen by validation MAE: L = 4 (39.15 km²). The final fit takes 0.13 s."
+cells = [{ cell = 72 }]
+[models.steps.results]
+text.id = "MAE uji 34,20 km² (CI 95%: 23,58–46,11), R² 0,257, skill 0,460: peringkat ketiga dan model konvensional terbaik. Unggul signifikan atas persistence (DM p = 0,021), tidak berbeda signifikan dari 1D-CNN (p = 0,486)."
+text.en = "Test MAE 34.20 km² (95% CI: 23.58–46.11), R² 0.257, skill 0.460: third place and the best conventional model. Significantly better than persistence (DM p = 0.021), not significantly different from 1D-CNN (p = 0.486)."
+cells = [{ cell = 82, out = [0] }, { cell = 90 }, { cell = 92 }]
+[models.steps.tradeoffs]
+text.id = """**Kelebihan:** cepat, stabil, dan mudah ditafsirkan. Permutation importance menunjukkan RF paling mengandalkan riwayat luas (`y_frac`) dan persentil ke-10 VV radar, berbeda dari model deep learning yang mengandalkan hujan tanggal target.
+
+**Keterbatasan:** urutan waktu tidak dibaca secara eksplisit; riwayat diratakan menjadi kolom, sehingga pola seperti "naik tiga kali berturut-turut" harus ditemukan dari kombinasi kolom."""
+text.en = """**Strengths:** fast, stable and easy to interpret. Permutation importance shows RF relies most on past area (`y_frac`) and the 10th percentile of radar VV, unlike the deep learning models, which lean on target-date rainfall.
+
+**Limitations:** time order is not read explicitly; history is flattened into columns, so a pattern such as "rose three times in a row" must be found from column combinations."""
+cells = [{ cell = 93 }, { cell = 94 }]
+
+[[models]]
+slug = "svr"
+name = "SVR"
+kind = "conventional"
+card.id = "Support Vector Regression kernel RBF; sangat ringan, akurasi setara Random Forest."
+card.en = "RBF-kernel Support Vector Regression; very light, accuracy on par with Random Forest."
+rows = ["SVR"]
+
+[models.steps.concept]
+text.id = "SVR mencari fungsi halus yang menjaga galat sebagian besar sampel di dalam pita ±ε, dan kernel RBF membuat fungsi itu non-linear. Pendekatan ini cocok untuk jumlah sampel yang sedikit dan menjadi pembanding konvensional kedua."
+text.en = "SVR looks for a smooth function that keeps most samples' errors inside a ±ε band; the RBF kernel makes that function non-linear. It suits small sample sizes and is the second conventional reference."
+cells = [{ cell = 73 }]
+[models.steps.input]
+text.id = "Sama dengan Random Forest: 51 kolom untuk lookback 4. Fitur distandardisasi dan target dinormalisasi (mean/std data latih) lalu dikembalikan ke km² setelah prediksi."
+text.en = "Same as Random Forest: 51 columns for a lookback of 4. Features are standardised and the target normalised (training mean/std), then converted back to km² after prediction."
+cells = [{ cell = 61 }]
+[models.steps.architecture]
+facts = [
+  { label = "Kernel", value = "RBF" },
+  { label = "C", value = "31.43" },
+  { label = "epsilon", value = "0.072" },
+  { label = "gamma", value = "0.00035" },
+  { label = "Lookback", value = "4" },
+  { label.id = "Elemen support vector + koefisien dual", label.en = "Support-vector elements + dual coefficients", value = 5200 },
+]
+cells = [{ cell = 96, out = [1], grep = "^Hiperparameter SVR" }]
+[models.steps.training]
+text.id = "`RandomizedSearchCV` dengan distribusi log-uniform untuk C, ε, dan γ, memakai CV kronologis yang sama dengan Random Forest. Lookback 4 memberi MAE validasi terbaik (38,94 km²); lookback 6 jauh lebih buruk (48,32 km²)."
+text.en = "`RandomizedSearchCV` with log-uniform distributions for C, ε and γ, using the same chronological CV as Random Forest. A lookback of 4 gives the best validation MAE (38.94 km²); 6 is much worse (48.32 km²)."
+cells = [{ cell = 74 }]
+[models.steps.results]
+text.id = "MAE uji 34,64 km² (CI 95%: 24,55–48,38), R² 0,226, skill 0,453; hampir sama dengan Random Forest. Unggul signifikan atas persistence (DM p = 0,029)."
+text.en = "Test MAE 34.64 km² (95% CI: 24.55–48.38), R² 0.226, skill 0.453, nearly the same as Random Forest. Significantly better than persistence (DM p = 0.029)."
+cells = [{ cell = 82, out = [0] }, { cell = 90 }, { cell = 92 }]
+[models.steps.tradeoffs]
+text.id = """**Kelebihan:** sangat ringan dan cepat dilatih; akurasinya setara Random Forest.
+
+**Keterbatasan:** peka terhadap skala dan fitur yang saling berkorelasi (beberapa statistik VV dan NDVI/NDWI punya VIF > 10), hasilnya sangat bergantung pada lookback, dan tidak ada ukuran kepentingan fitur bawaan; notebook tidak menghitung permutation importance untuk SVR."""
+text.en = """**Strengths:** very light and quick to train; accuracy on par with Random Forest.
+
+**Limitations:** sensitive to scaling and correlated features (some VV statistics and NDVI/NDWI have VIF > 10), results depend strongly on the lookback, and there is no built-in feature importance; the notebook does not compute permutation importance for SVR."""
+
+[[models]]
+slug = "lstm"
+name = "LSTM"
+kind = "dl"
+card.id = "Jaringan berulang yang membaca riwayat langkah demi langkah; peringkat kedua."
+card.en = "Recurrent network that reads the history step by step; second place."
+rows = ["LSTM (ensembel)"]
+shared.id = "LSTM dan 1D-CNN dituning dan dilatih bersama di Bab 4.4–4.6. Halaman ini hanya menampilkan output yang berkaitan dengan LSTM; grafik yang memuat keduanya ditampilkan utuh."
+shared.en = "LSTM and 1D-CNN are tuned and trained together in chapters 4.4–4.6. This page shows only the LSTM outputs; figures that contain both models are shown whole."
+
+[models.steps.concept]
+text.id = "Long Short-Term Memory membaca riwayat observasi satu per satu dan menyimpan \"memori\" yang diperbarui di setiap langkah, sehingga cocok untuk deret waktu dengan ketergantungan jangka menengah. LSTM adalah salah satu dari dua arsitektur yang dibandingkan pada pertanyaan penelitian pertama."
+text.en = "Long Short-Term Memory reads the observation history one step at a time and keeps a \"memory\" updated at each step, which suits time series with medium-range dependencies. It is one of the two architectures compared in the first research question."
+cells = [{ cell = 65 }]
+[models.steps.input]
+text.id = "Sequence L × 8 fitur per langkah riwayat (`y_frac`, `vv_mean`, `vv_p10`, `rf7d`, `ndwi`, `ndwi_valid`, `gap`, `orbit_turun`), ditambah 19 fitur tanggal target yang digabung setelah lapisan LSTM. Lookback terpilih 10 observasi (sekitar 110 hari)."
+text.en = "A sequence of L × 8 features per history step (`y_frac`, `vv_mean`, `vv_p10`, `rf7d`, `ndwi`, `ndwi_valid`, `gap`, `orbit_turun`), plus 19 target-date features joined after the LSTM layer. Selected lookback: 10 observations (about 110 days)."
+cells = [{ cell = 61 }]
+[models.steps.architecture]
+text.id = "LSTM bertumpuk → keadaan tersembunyi langkah terakhir digabung dengan fitur tanggal target → dense head. Loss Huber berbobot luas, AdamW, gradient clipping 1,0, ReduceLROnPlateau, early stopping patience 40."
+text.en = "Stacked LSTM → last hidden state joined with target-date features → dense head. Area-weighted Huber loss, AdamW, gradient clipping 1.0, ReduceLROnPlateau, early stopping with patience 40."
+facts = [
+  { label = "hidden", value = "64" },
+  { label = "layers", value = "1" },
+  { label = "dropout", value = "0.1" },
+  { label = "learning rate", value = "0.002" },
+  { label = "weight decay", value = "0.001" },
+  { label = "Lookback", value = "10" },
+  { label.id = "Parameter", label.en = "Parameters", value = 24385 },
+]
+cells = [{ cell = 96, out = [1], grep = "^Konfigurasi DL" }]
+[models.steps.training]
+text.id = """16 konfigurasi acak × 3 seed, dinilai dari **rata-rata** MAE validasi. Pada run sebelumnya, beda seed saja menggeser MAE validasi konfigurasi yang sama dari 22,8 ke 35,7 km², jadi memilih dari satu seed berarti memilih keberuntungan.
+
+Konfigurasi terbaik dilatih ulang dengan 5 seed (42–46): epoch terbaik 17–28, sekitar 0,5 detik per seed."""
+text.en = """16 random configurations × 3 seeds, scored by **mean** validation MAE. In an earlier run, the seed alone moved one configuration's validation MAE from 22.8 to 35.7 km², so picking from one seed means picking luck.
+
+The best configuration is retrained with 5 seeds (42–46): best epoch 17–28, about 0.5 s per seed."""
+cells = [{ cell = 75 }, { cell = 76, out = [0, 1] }, { cell = 77 }, { cell = 78, grep = "^LSTM" }, { cell = 79 }, { cell = 80 }]
+[models.steps.results]
+text.id = "Ensembel: MAE uji 32,43 km² (CI 95%: 21,38–46,36), R² 0,325, skill 0,488, peringkat kedua. Rata-rata per seed 32,70 ± 0,87 km². Tidak berbeda signifikan dari 1D-CNN (DM p = 0,818); unggul signifikan atas persistence (p = 0,015)."
+text.en = "Ensemble: test MAE 32.43 km² (95% CI: 21.38–46.36), R² 0.325, skill 0.488, second place. Per-seed mean 32.70 ± 0.87 km². Not significantly different from 1D-CNN (DM p = 0.818); significantly better than persistence (p = 0.015)."
+cells = [{ cell = 82, out = [0] }, { cell = 90 }, { cell = 92 }, { cell = 120, grep = "LSTM" }]
+[models.steps.tradeoffs]
+text.id = """**Kelebihan:** MAE validasi terbaik (34,07 km²) dan variasi antarseed paling kecil. Model ini paling mengandalkan hujan 72 jam tanggal target dan arah orbit.
+
+**Keterbatasan:** parameternya tiga kali 1D-CNN, dan pada ablasi lookback selalu sedikit di belakang 1D-CNN. Dengan hanya 106 sampel latih, hasil deep learning masih bergantung pada seed."""
+text.en = """**Strengths:** best validation MAE (34.07 km²) and the smallest spread across seeds. It relies most on target-date 72-hour rainfall and orbit direction.
+
+**Limitations:** three times the parameters of 1D-CNN, and always slightly behind it in the lookback ablation. With only 106 training samples, deep learning results still depend on the seed."""
+cells = [{ cell = 94 }, { cell = 118, out = [0] }]
+
+[[models]]
+slug = "cnn1d"
+name = "1D-CNN"
+kind = "dl"
+deployed = true
+card.id = "Konvolusi kausal berdilatasi atas riwayat observasi; galat terkecil, dipakai aplikasi."
+card.en = "Dilated causal convolutions over the observation history; smallest error, used by the app."
+rows = ["1D-CNN (ensembel)"]
+shared.id = "LSTM dan 1D-CNN dituning dan dilatih bersama di Bab 4.4–4.6. Halaman ini hanya menampilkan output yang berkaitan dengan 1D-CNN; grafik yang memuat keduanya ditampilkan utuh."
+shared.en = "LSTM and 1D-CNN are tuned and trained together in chapters 4.4–4.6. This page shows only the 1D-CNN outputs; figures that contain both models are shown whole."
+
+[models.steps.concept]
+text.id = "Konvolusi 1 dimensi menggeser filter kecil di sepanjang riwayat untuk mengenali pola lokal, misalnya naik-turun dua atau tiga observasi terakhir. Dilatasi (1, 2, 4) memperlebar jangkauan tanpa menambah banyak parameter, dan sifat kausal memastikan tidak ada informasi dari masa depan. 1D-CNN adalah pembanding LSTM pada pertanyaan penelitian pertama, dan model inilah yang dipakai aplikasi Watch Wajo."
+text.en = "A 1-D convolution slides small filters along the history to recognise local patterns, such as the rise and fall over the last two or three observations. Dilation (1, 2, 4) widens the reach without many extra parameters, and causality guarantees no information from the future. 1D-CNN is LSTM's counterpart in the first research question, and it is the model the Watch Wajo app runs."
+cells = [{ cell = 65 }]
+[models.steps.input]
+text.id = "Sama dengan LSTM: sequence L × 8 fitur per langkah riwayat plus 19 fitur tanggal target. Lookback terpilih 6 observasi (sekitar 66 hari). Aplikasi meminta riwayat minimal 7 baris."
+text.en = "Same as LSTM: a sequence of L × 8 features per history step plus 19 target-date features. Selected lookback: 6 observations (about 66 days). The app asks for at least 7 rows of history."
+cells = [{ cell = 61 }]
+[models.steps.architecture]
+text.id = "Blok Conv1d kausal berdilatasi → global average + max pooling → digabung dengan fitur tanggal target → dense head. Loss dan optimizer sama dengan LSTM."
+text.en = "Dilated causal Conv1d blocks → global average + max pooling → joined with target-date features → dense head. Loss and optimiser as for LSTM."
+facts = [
+  { label = "filters", value = "32" },
+  { label = "layers", value = "3" },
+  { label = "kernel", value = "2" },
+  { label = "dropout", value = "0.1" },
+  { label = "learning rate", value = "0.002" },
+  { label = "weight decay", value = "0.01" },
+  { label = "Lookback", value = "6" },
+  { label.id = "Parameter", label.en = "Parameters", value = 7425 },
+]
+cells = [{ cell = 96, out = [1], grep = "^Konfigurasi DL" }]
+[models.steps.training]
+text.id = "Tuning sama dengan LSTM (16 konfigurasi × 3 seed), lalu 5 seed: epoch terbaik 12–23, sekitar 0,5 detik per seed. Seed 43 (MAE uji 33,66 km² di run ini) adalah model yang diekspor ke aplikasi."
+text.en = "Same tuning as LSTM (16 configurations × 3 seeds), then 5 seeds: best epoch 12–23, about 0.5 s per seed. Seed 43 (test MAE 33.66 km² in this run) is the model exported to the app."
+cells = [{ cell = 75 }, { cell = 76, out = [2, 3] }, { cell = 77 }, { cell = 78, grep = "^1D-CNN" }, { cell = 79 }, { cell = 80 }]
+[models.steps.results]
+text.id = """Ensembel: MAE uji **31,70 km²** (CI 95%: 21,69–45,71), R² 0,336, skill 0,500, terbaik dari tujuh model. Rata-rata per seed 32,32 ± 1,57 km². Tidak berbeda signifikan dari LSTM (DM p = 0,818) maupun Random Forest (p = 0,486); unggul signifikan atas persistence (p = 0,015).
+
+Model tunggal di aplikasi (seed 43): MAE 33,64 km², R² 0,292."""
+text.en = """Ensemble: test MAE **31.70 km²** (95% CI: 21.69–45.71), R² 0.336, skill 0.500, best of the seven models. Per-seed mean 32.32 ± 1.57 km². Not significantly different from LSTM (DM p = 0.818) or Random Forest (p = 0.486); significantly better than persistence (p = 0.015).
+
+The single model in the app (seed 43): MAE 33.64 km², R² 0.292."""
+cells = [{ cell = 82, out = [0] }, { cell = 90 }, { cell = 92 }, { cell = 120, grep = "1D-CNN" }]
+[models.steps.tradeoffs]
+text.id = """**Kelebihan:** paling ringan di antara model deep learning (7.425 parameter, file bobot ±33 KB) dan unggul tipis atas LSTM di setiap lookback pada ablasi.
+
+**Keterbatasan:** R² hanya sekitar 0,3, artinya sebagian besar variasi luas antarobservasi belum terjelaskan; karena itu aplikasi menampilkan pita galat. Keunggulannya tidak signifikan, dan model tunggal di aplikasi sedikit lebih buruk daripada ensembel."""
+text.en = """**Strengths:** the lightest deep learning model (7,425 parameters, ~33 KB weights file) and slightly ahead of LSTM at every lookback in the ablation.
+
+**Limitations:** R² is only about 0.3, so most of the variation between observations is still unexplained; the app therefore shows an error band. Its edge is not significant, and the single model in the app is slightly worse than the ensemble."""
+cells = [{ cell = 94 }, { cell = 118, out = [0] }]

@@ -114,7 +114,7 @@ body:not(.tab-create) #bgOverlay {
   position: fixed;
   top: 0;
   left: 0;
-  width: 100vw;
+  width: 100%; /* 100vw counts the scrollbar and pushes the centred navbar right */
   height: 16.6667vh; /* top 1/6 of the viewport triggers the navbar */
   z-index: 30;
   display: flex;
@@ -138,7 +138,7 @@ body:not(.tab-create) #bgOverlay {
 }
 .floatnav-zone:hover .floatnav,
 .floatnav:focus-within,
-.floatnav.expanded { max-width: 920px; gap: 26px; }
+.floatnav.expanded { max-width: 1100px; gap: 26px; }
 .floatnav-brand { display: flex; align-items: center; gap: 12px; flex-shrink: 0; }
 .brand-mark { flex-shrink: 0; width: 32px; height: 32px; border-radius: 50%; object-fit: cover; display: block; }
 .brand-text { display: flex; flex-direction: column; line-height: 1.3; opacity: 0; transition: opacity 0.2s ease; }
@@ -173,8 +173,121 @@ body:not(.tab-create) #bgOverlay {
 .status-dot.ok { background: var(--cyan); box-shadow: 0 0 8px var(--cyan); }
 .status-dot.degraded { background: var(--amber); }
 .status-dot.down { background: var(--coral); }
-.status-label-text { opacity: 0; transition: opacity 0.2s ease; }
-.floatnav-zone:hover .status-label-text, .floatnav:focus-within .status-label-text, .floatnav.expanded .status-label-text { opacity: 1; transition-delay: 0.2s; }
+/* The dot's colour is the whole indicator; the label stays in the DOM, hidden
+   visually, for screen readers, and is repeated as the dot's tooltip (title). */
+.status { cursor: help; }
+@media (min-width: 901px) {
+  body:not(.landing) .floatnav .status { margin-right: 16px; } /* 10px padding + 16 = the 26px gap */
+}
+.status-label-text { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
+  clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
+
+/* ---- Login di navbar (web/auth.js, DOCS/DECISIONS.md D33) ----
+   Elemen ber-data-requires disembunyikan sampai status login diketahui, supaya
+   tab Create Dataset tidak sempat berkedip untuk pengunjung yang belum login. */
+body:not(.auth-ready) [data-requires], .auth-hidden { display: none !important; }
+.nav-auth { display: flex; align-items: center; gap: 4px; flex-shrink: 0; opacity: 0; transition: opacity 0.2s ease; }
+/* Ujung kanan navbar (gap navbar 26px):
+   - Titik status tepat di tengah antara teks tab terakhir dan elemen
+     berikutnya: kiri = padding tab 16px + (26-10)px = 32px; kanan =
+     26 + 6 = 32px.
+   - Tombol bahasa, chip role, sign out rapat ~12px satu sama lain. Tombol
+     sign out 32px berikon 16px sudah membawa ~8px ruang visual, jadi gap
+     di dalam .nav-auth cukup 4px. */
+.floatnav > .status { margin-left: -10px; }
+.floatnav > .lp-lang, .floatnav > .nav-auth { margin-left: -14px; }
+.floatnav > .status + .lp-lang, .floatnav > .status + .nav-auth { margin-left: 6px; }
+.floatnav-zone:hover .nav-auth, .floatnav:focus-within .nav-auth, .floatnav.expanded .nav-auth { opacity: 1; transition-delay: 0.18s; }
+.nav-auth svg { width: 16px; height: 16px; display: block; flex-shrink: 0; }
+.nav-signin {
+  display: inline-flex; align-items: center; gap: 7px;
+  font: 600 13px/1 inherit; font-family: inherit; letter-spacing: 0.02em;
+  color: var(--cyan); background: rgba(0,240,255,0.08);
+  border: 1px solid rgba(0,240,255,0.45); border-radius: 999px;
+  padding: 7px 14px; cursor: pointer; transition: background 0.15s, color 0.15s;
+}
+.nav-signin:hover { background: var(--cyan); color: var(--ink); }
+.nav-user { display: inline-flex; align-items: center; }
+.nav-user-role {
+  flex-shrink: 0;
+  font-family: var(--font-mono); font-size: 10.5px; letter-spacing: 0.08em; text-transform: uppercase;
+  border-radius: 999px; padding: 3px 8px;
+  color: var(--cyan); border: 1px solid rgba(0,240,255,0.4); background: rgba(0,240,255,0.08);
+}
+.nav-user-role.role-admin { color: var(--amber); border-color: rgba(240,166,60,0.45); background: rgba(240,166,60,0.08); }
+.nav-signout {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 32px; height: 32px; padding: 0; border-radius: 50%;
+  color: var(--text-dim); background: transparent; border: 1px solid transparent; cursor: pointer;
+  transition: color 0.15s, background 0.15s, border-color 0.15s;
+}
+.nav-signout:hover { color: var(--coral); background: rgba(239,100,97,0.12); border-color: rgba(239,100,97,0.4); }
+.auth-modal .auth-hint { margin-bottom: 16px; }
+/* Modal login: satu kartu, dua tampilan (form <-> "Why sign in?"). */
+.auth-modal { box-sizing: border-box; }
+.auth-form-view.hidden, .auth-why-view.hidden { display: none; }
+.auth-why-toggle {
+  display: inline-flex; align-items: center; gap: 6px; margin: 0 0 14px; padding: 0;
+  font: inherit; font-size: 12.5px; font-weight: 600; color: var(--cyan);
+  background: none; border: 0; cursor: pointer;
+}
+.auth-why-toggle svg { width: 16px; height: 16px; flex-shrink: 0; }
+.auth-why-toggle:hover span { text-decoration: underline; }
+.auth-why-back {
+  display: inline-flex; align-items: center; gap: 4px; margin: -4px 0 12px -4px; padding: 4px;
+  font: inherit; font-size: 12.5px; color: var(--text-dim); background: none; border: 0; border-radius: 6px; cursor: pointer;
+}
+.auth-why-back svg { width: 16px; height: 16px; }
+.auth-why-back:hover { color: var(--cyan); }
+.auth-why-view { font-size: 12.5px; }
+/* Efek TV CRT (auth.js tvSwap): mati = kerut vertikal jadi garis terang,
+   lalu jadi titik; nyala = kebalikannya. Glitch: geser + pemisahan RGB. */
+/* Dipakai semua modal lewat window.TvFx (auth.js): kartu diberi .tv-on /
+   .tv-off, latarnya .tv-fade-in / .tv-fade-out; <dialog> memakai ::backdrop.
+   !important mengalahkan animasi buka bawaan tiap modal ([open] dsb.). */
+.tv-off { animation: tvOff .7s cubic-bezier(.7,0,.85,.35) forwards !important; }
+.tv-on  { animation: tvOn .85s cubic-bezier(.2,.75,.3,1) forwards !important; }
+.tv-off > *, .tv-on > * { animation: tvGlitch .32s ease-in-out infinite alternate !important; }
+.tv-fade-in, .tv-on::backdrop { animation: tvBackdropIn .45s ease !important; }
+.tv-fade-out, .tv-off::backdrop { animation: tvBackdropOut .75s ease forwards !important; }
+@keyframes tvBackdropIn { from { opacity: 0; } to { opacity: 1; } }
+@keyframes tvBackdropOut { 0%, 60% { opacity: 1; } 100% { opacity: 0; } }
+/* Glitch dibuat halus: amplitudo kecil, banyak titik antara, dan transisi
+   ease (bukan steps) supaya getarannya mengalun, tidak patah-patah. */
+@keyframes tvOff {
+  0%   { transform: none; filter: brightness(1); }
+  8%   { transform: translateX(-2px) skewX(1.5deg); filter: brightness(1.12) saturate(1.2); }
+  16%  { transform: translateX(1.5px) skewX(-1deg); filter: brightness(1.18); }
+  24%  { transform: translateX(-.5px) skewX(.3deg); filter: brightness(1.25); }
+  32%  { transform: scale(1, .7); filter: brightness(1.6); }
+  55%  { transform: scale(1, .012); filter: brightness(3); }
+  80%  { transform: scale(.1, .012); filter: brightness(4.5); opacity: 1; }
+  100% { transform: scale(0, 0); filter: brightness(6); opacity: 0; }
+}
+@keyframes tvOn {
+  0%   { transform: scale(0, 0); filter: brightness(6); opacity: 0; }
+  18%  { transform: scale(.1, .012); filter: brightness(4.5); opacity: 1; }
+  45%  { transform: scale(1, .012); filter: brightness(3); }
+  68%  { transform: scale(1, 1.015); filter: brightness(1.5); }
+  78%  { transform: translateX(1.5px) skewX(-1deg); filter: brightness(1.2) saturate(1.2); }
+  88%  { transform: translateX(-1px) skewX(.5deg); filter: brightness(1.08); }
+  100% { transform: none; filter: none; }
+}
+@keyframes tvGlitch {
+  0%   { text-shadow: 1px 0 rgba(239,100,97,.45), -1px 0 rgba(0,240,255,.45); transform: translateX(-.6px); }
+  50%  { text-shadow: 1.5px 0 rgba(239,100,97,.35), -1.5px 0 rgba(0,240,255,.35); transform: translateX(.4px); }
+  100% { text-shadow: -1px 0 rgba(239,100,97,.45), 1px 0 rgba(0,240,255,.45); transform: translateX(.8px); }
+}
+.auth-why-list { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 10px; }
+.auth-why-list li { display: grid; gap: 2px; }
+.auth-why-list strong { color: var(--text); font-weight: 600; }
+.auth-why-list span { color: var(--text-dim); line-height: 1.45; }
+.modal p.auth-why-foot { margin: 0; padding-top: 10px; border-top: 1px solid var(--glass-border); font-size: 12px; }
+@media (prefers-reduced-motion: reduce) { .tv-off, .tv-on, .tv-off > *, .tv-on > *, .tv-fade-in, .tv-fade-out, .tv-on::backdrop, .tv-off::backdrop { animation: none !important; } }
+/* Kartu dataset: siapa pembuatnya */
+.card-owner { color: var(--text-dim); }
+.card-owner strong { color: var(--text); font-weight: 600; }
+.card-owner.is-mine strong { color: var(--cyan); }
 
 /* main has no background of its own; its padding/gutters must not block drags on the bg map behind it */
 main { max-width: 1500px; margin: 0 auto; padding: 108px 28px 40px; pointer-events: none; }
@@ -258,18 +371,43 @@ main { max-width: 1500px; margin: 0 auto; padding: 108px 28px 40px; pointer-even
 #mapMask.hidden { display: none; }
 #mapMaskPath { fill: rgba(6,9,16,0.5); pointer-events: auto; }
 
-/* ---- Themed scrollbars: thin cyan capsule on the side panels, echoing the map's accent ---- */
-.panel-scroll {
-  scrollbar-width: thin;
-  scrollbar-color: rgba(0,240,255,0.5) transparent;
-}
-.panel-scroll::-webkit-scrollbar { width: 6px; }
-.panel-scroll::-webkit-scrollbar-track { background: transparent; }
-.panel-scroll::-webkit-scrollbar-thumb {
-  background: rgba(0,240,255,0.45);
+/* ---- Scrollbar global: kapsul "orbit" cyan -> ungu di atas trek bening ----
+   Berlaku untuk semua elemen yang bisa di-scroll di semua halaman (semua memuat style.css).
+   Thumb diberi border transparan + background-clip agar terlihat ramping dan "melayang";
+   saat di-hover border menipis sehingga kapsul melebar dan lebih terang.
+   PENTING: jangan set scrollbar-width / scrollbar-color per elemen. Chrome 121+
+   mengabaikan ::-webkit-scrollbar begitu properti standar itu ada. Firefox (yang tidak
+   punya ::-webkit-scrollbar) mendapat versi standar lewat @supports di bawah. */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-button { display: none; }
+::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
   border-radius: 999px;
+  background: linear-gradient(180deg, rgba(0,240,255,0.55), rgba(157,140,255,0.45)) padding-box;
+  min-height: 32px;
 }
-.panel-scroll::-webkit-scrollbar-thumb:hover { background: rgba(0,240,255,0.7); }
+::-webkit-scrollbar-thumb:horizontal {
+  background: linear-gradient(90deg, rgba(0,240,255,0.55), rgba(157,140,255,0.45)) padding-box;
+  min-width: 32px;
+}
+::-webkit-scrollbar-thumb:hover {
+  border-width: 2px;
+  background: linear-gradient(180deg, rgba(0,240,255,0.9), rgba(157,140,255,0.75)) padding-box;
+}
+::-webkit-scrollbar-thumb:horizontal:hover {
+  background: linear-gradient(90deg, rgba(0,240,255,0.9), rgba(157,140,255,0.75)) padding-box;
+}
+::-webkit-scrollbar-thumb:active { background: var(--cyan) padding-box; }
+/* Scroll halaman (Home, Models): trek gelap senada latar, bukan abu-abu bawaan OS */
+html::-webkit-scrollbar-track { background: var(--ink); }
+html::-webkit-scrollbar-thumb { border-width: 2px; }
+
+@supports not selector(::-webkit-scrollbar) {
+  * { scrollbar-width: thin; scrollbar-color: rgba(0,240,255,0.55) transparent; }
+  html { scrollbar-color: rgba(0,240,255,0.55) var(--ink); }
+}
 
 @media (max-width: 1180px) { .create-grid { --panel-w: 232px; --map-w: min(calc(100vw - 560px), 1000px); --panel-h: min(calc(100vh - 180px), 520px); --map-h: min(calc(100vh - 168px), 660px); } }
 @media (max-width: 900px) {
@@ -303,7 +441,7 @@ main { max-width: 1500px; margin: 0 auto; padding: 108px 28px 40px; pointer-even
 .field { margin-bottom: 16px; }
 .field label { display: block; font-size: 13px; color: var(--text-dim); margin-bottom: 6px; }
 .field select option { background: var(--panel); color: var(--text); }
-.field input[type="text"], .field input[type="date"], .field input[type="number"], .field textarea, .field select {
+.field input[type="text"], .field input[type="password"], .field input[type="date"], .field input[type="number"], .field textarea, .field select {
   width: 100%;
   background: var(--glass-bg-alt);
   border: 1px solid var(--glass-border);
@@ -666,22 +804,52 @@ details.advanced .field-row-3 { margin-top: 14px; }
 .stat-label { display: block; font-size: 12px; color: var(--text-dim); margin-top: 2px; }
 
 .card-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-/* Menu "⋯": dibuka inline (bukan dropdown melayang) karena kartu glass
-   memakai overflow:hidden yang akan memotong popup. */
-.card-more { display: flex; align-items: center; gap: 8px; margin-left: auto; }
-.card-more > summary { list-style: none; padding: 10px 14px; font-size: 16px; line-height: 1; }
-.card-more > summary::-webkit-details-marker { display: none; }
-.card-more[open] > summary { color: var(--text); background: rgba(255,255,255,0.06); }
-.card-more-menu { display: flex; flex-wrap: wrap; gap: 8px; order: -1; }
-.card-more-menu a { text-decoration: none; display: inline-flex; align-items: center; }
-.card-more-menu button, .card-more-menu a {
-  font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
-  padding: 10px 14px; border-radius: 8px;
-  background: transparent; color: var(--text); border: 1px solid var(--hairline);
+.card-actions + .card-toolbar { margin-top: 10px; }
+.card-cancel { color: var(--coral); border-color: rgba(239,100,97,0.35); }
+
+/* Toolbar kartu: tombol setara (Download, Details, Preview, Files, Report)
+   + ikon hapus. Container query: label hilang saat toolbar terlalu sempit,
+   menyisakan ikon saja (title tetap jadi tooltip). */
+.card-toolbar {
+  container-type: inline-size;
+  display: flex; gap: 6px; align-items: stretch;
+  border-top: 1px solid var(--glass-border); padding-top: 12px; margin-top: 4px;
 }
-.card-more-menu a:hover, .card-more-menu button:hover { background: rgba(255,255,255,0.06); }
-.card-more-menu button.danger { color: var(--coral); border-color: rgba(239,100,97,0.35); }
-.card-more-menu button.danger:hover { background: rgba(239,100,97,0.12); }
+.ct-btn {
+  flex: 1 1 0; min-width: 0; min-height: 40px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  padding: 0 10px; border-radius: 8px; border: 1px solid var(--hairline);
+  background: transparent; color: var(--text-dim);
+  font: inherit; font-size: 13px; font-weight: 600; text-decoration: none;
+  cursor: pointer; white-space: nowrap; overflow: hidden;
+  transition: color .15s, border-color .15s, background .15s;
+}
+.ct-btn:hover { color: var(--text); background: rgba(255,255,255,0.06); }
+.ct-btn:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+.ct-btn.active { color: var(--cyan); border-color: var(--cyan); background: rgba(0,240,255,0.08); }
+.ct-btn[aria-disabled="true"], .ct-btn:disabled { opacity: .4; cursor: not-allowed; pointer-events: none; }
+.ct-btn.ct-danger { flex: 0 0 40px; padding: 0; color: var(--coral); border-color: rgba(239,100,97,0.35); }
+.ct-btn.ct-danger:hover { background: rgba(239,100,97,0.12); }
+.ct-icon {
+  width: 17px; height: 17px; flex: none;
+  fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+}
+.ct-label { overflow: hidden; text-overflow: ellipsis; }
+.report-links { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 8px; }
+.report-link {
+  display: flex; gap: 10px; align-items: flex-start; padding: 12px;
+  border: 1px solid var(--hairline); border-radius: 8px;
+  color: var(--text); text-decoration: none;
+}
+.report-link:hover { border-color: var(--cyan); background: rgba(0,240,255,0.06); }
+.report-link .ct-icon { margin-top: 2px; color: var(--cyan); }
+.report-link strong { display: block; font-size: 13px; }
+.report-link small { display: block; font-size: 12px; color: var(--text-dim); margin-top: 2px; }
+.report-link.is-loading { opacity: 0.6; cursor: progress; pointer-events: none; }
+@container (max-width: 500px) {
+  .ct-label { display: none; }
+  .ct-btn { padding: 0; }
+}
 .card-scenes { margin-top: 16px; border-top: 1px solid var(--glass-border); padding-top: 14px; }
 .card-scenes.hidden { display: none; }
 
@@ -881,7 +1049,7 @@ details.advanced .field-row-3 { margin-top: 14px; }
    pil yang memanjang ke bawah dan mendorong gambar keluar layar. */
 .preview-dates {
   display: flex; gap: 4px; min-width: 0; flex: 1;
-  overflow-x: auto; padding-bottom: 2px; scrollbar-width: thin;
+  overflow-x: auto; padding-bottom: 2px;
 }
 .preview-dates .preview-date { flex: 0 0 auto; white-space: nowrap; }
 .preview-date, .preview-kind {
@@ -1318,8 +1486,10 @@ body.lightbox-open { overflow: hidden; }
 }
 
 @media (max-width: 560px) {
-  .wizard-step-pip { font-size: 0; gap: 0; justify-content: center; }
-  .wizard-step-pip span { font-size: 11.5px; }
+  /* Empat pip dalam satu baris: angka di atas, label kecil di bawahnya. */
+  .wizard-steps { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+  .wizard-step-pip { flex-direction: column; gap: 4px; font-size: 10px; letter-spacing: 0.03em; text-align: center; }
+  .wizard-step-pip span { width: 22px; height: 22px; font-size: 11.5px; }
   .satellite-card { padding: 11px 12px; }
 }
 
@@ -1442,6 +1612,13 @@ body.lightbox-open { overflow: hidden; }
 /* Panel Detail per satelit. */
 .detail-source { margin: 12px 0 16px; }
 .detail-source-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px; }
+/* Petunjuk Starter Kit di panel Details (app.js drawDetailPanel). */
+.detail-kit { display: flex; gap: 10px; align-items: flex-start; margin: 14px 0 4px; padding: 10px 12px;
+  border: 1px dashed rgba(0,240,255,0.35); border-radius: 8px; font-size: 12.5px; line-height: 1.55; color: var(--text-dim); }
+.detail-kit svg { width: 16px; height: 16px; flex: none; margin-top: 2px; color: var(--cyan); }
+.detail-kit strong { color: var(--text); }
+.detail-kit code { font: 11.5px var(--font-mono); background: rgba(255,255,255,0.06); padding: 1px 4px; border-radius: 4px; }
+.detail-kit a { color: var(--cyan); white-space: nowrap; }
 .detail-source-name { font-weight: 600; font-size: 13px; }
 .detail-stage { margin-bottom: 8px; }
 .detail-stage-head {
@@ -1765,6 +1942,10 @@ body.lightbox-open { overflow: hidden; }
   .pbar.indeterminate .pbar-fill { animation: none; left: 0; width: 100%; opacity: .45; }
 }
 .lm-area-meta .pbar { flex-basis: 100%; margin-top: 2px; }
+/* Toolbar Live memakai .card-toolbar/.ct-btn milik kartu katalog; di baris
+   meta yang flex-wrap dia harus menempati satu baris penuh. */
+.lm-area-meta .lm-toolbar, .lm-report-panel { flex-basis: 100%; width: 100%; }
+.lm-area-meta .lm-toolbar { max-width: 560px; margin-top: 2px; }
 .lm-logs { flex-basis: 100%; min-width: 0; }
 .lm-logs:empty { display: none; }
 .lm-empty .pbar { max-width: 420px; margin: 18px auto 0; }
@@ -1835,3 +2016,184 @@ body.lightbox-open { overflow: hidden; }
 .lightbox-note .mask-facts { margin-top: 10px; }
 .lightbox-note .mask-fact b { color: #e7ecf5; }
 .lightbox-note .mask-file { display: block; margin-top: 8px; }
+
+/* ---------------------------------------------------------------------------
+   Mobile (<= 900px): satu kolom, navbar jadi bilah atas + menu.
+   Navbar desktop melebar lewat :hover, yang tidak ada di layar sentuh; ketukan
+   pada logo dulu melebarkannya ke 920px sehingga tab keluar layar. Di sini
+   navbar selalu selebar layar, dan tab dibuka sebagai daftar lewat tombol menu.
+   --------------------------------------------------------------------------- */
+.floatnav-menu { display: none; }
+
+@media (max-width: 900px) {
+  /* Peta latar hanya hiasan di layout satu kolom (jendela peta disembunyikan).
+     Leaflet memasang touch-action:none, jadi geser yang dimulai di sela kartu
+     menggeser peta, bukan halaman. Halaman yang menangkap sentuhan di sini. */
+  html, body, main, .view, .create-grid { pointer-events: auto; }
+  #bgMap { pointer-events: none; }
+
+  .floatnav-zone {
+    left: 0; right: 0; width: auto; height: auto;
+    padding: 10px 12px 0;
+    pointer-events: none;
+  }
+  .floatnav,
+  .floatnav-zone:hover .floatnav,
+  .floatnav:focus-within,
+  .floatnav.expanded {
+    width: 100%;
+    max-width: none;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding: 8px 8px 8px 10px;
+    border-radius: 16px;
+    white-space: normal;
+    cursor: default;
+    background: rgba(10,14,26,0.84);
+    transition: none;
+  }
+  .floatnav-brand { flex: 1; min-width: 0; cursor: pointer; }
+  .brand-mark { width: 30px; height: 30px; }
+  .brand-text { opacity: 1; min-width: 0; }
+  .brand-name { font-size: 14px; }
+  .brand-sub { font-size: 10.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .status-label-text { display: none; }
+
+  .floatnav-menu {
+    display: inline-flex; flex-direction: column; justify-content: center; align-items: center; gap: 4px;
+    width: 40px; height: 40px; flex-shrink: 0;
+    border: 1px solid var(--glass-border); border-radius: 10px;
+    background: rgba(255,255,255,0.04); cursor: pointer; padding: 0;
+  }
+  .floatnav-menu span {
+    display: block; width: 18px; height: 2px; border-radius: 2px; background: var(--text);
+    transition: transform 0.2s ease, opacity 0.2s ease;
+  }
+  .floatnav.expanded .floatnav-menu { border-color: rgba(0,240,255,0.5); background: rgba(0,240,255,0.10); }
+  .floatnav.expanded .floatnav-menu span:nth-child(1) { transform: translateY(6px) rotate(45deg); }
+  .floatnav.expanded .floatnav-menu span:nth-child(2) { opacity: 0; }
+  .floatnav.expanded .floatnav-menu span:nth-child(3) { transform: translateY(-6px) rotate(-45deg); }
+
+  .floatnav-tabs,
+  .floatnav-zone:hover .floatnav-tabs,
+  .floatnav:focus-within .floatnav-tabs {
+    display: none;
+    order: 10;
+    flex-basis: 100%;
+    flex-direction: column;
+    gap: 4px;
+    opacity: 1;
+    padding-top: 8px;
+    border-top: 1px solid var(--glass-border);
+  }
+  .floatnav.expanded .floatnav-tabs { display: flex; }
+  .floatnav-tabs .tab { text-align: left; padding: 12px 14px; font-size: 14px; }
+  /* Login / akun ikut masuk ke dropdown hamburger, di bawah daftar tab. */
+  .nav-auth { display: none; opacity: 1; }
+  .floatnav.expanded .nav-auth {
+    display: flex; order: 11; flex-basis: 100%; margin-left: 0;
+    justify-content: space-between; padding: 8px 4px 2px;
+    border-top: 1px solid var(--glass-border);
+  }
+  .floatnav.expanded .nav-signin { flex: 1; justify-content: center; padding: 11px 14px; }
+
+  main { padding: 84px 16px 32px; }
+  .config-section { scroll-margin-top: 80px; }
+
+  /* Daftar lokasi menggulung di dalam panelnya sendiri: tombol tambah dan
+     kotak cari tetap terlihat, dan form konfigurasi tidak terdorong jauh ke bawah. */
+  .loc-section .region-grid {
+    max-height: min(52vh, 380px);
+    overflow-y: auto;
+    padding: 2px 4px 2px 0;
+  }
+  .panel-scroll { padding: 16px 14px; }
+
+  .toast-stack { left: 12px; right: 12px; bottom: 12px; }
+  .toast { min-width: 0; max-width: none; }
+  .modal-overlay { padding: 16px; }
+  .modal { max-width: 100%; max-height: calc(100dvh - 32px); overflow-y: auto; }
+}
+
+@media (max-width: 560px) {
+  /* Kartu dataset */
+  .card { padding: 14px; }
+  .card-head { gap: 12px; }
+  .card-ring { width: 60px; height: 60px; }
+  .card-ring svg { width: 100%; height: 100%; }
+  .card-ring.spinning::before { inset: -6px; }
+  .card-name { font-size: 14px; }
+  .card-meta { font-size: 12px; }
+  .card-stats { grid-template-columns: repeat(auto-fit, minmax(92px, 1fr)); gap: 8px; margin: 14px 0; }
+  .stat-num { font-size: 15px; }
+  .card-actions .btn { padding: 10px 14px; }
+  .ct-btn { min-height: 44px; }
+
+  /* Log: waktu | tahap | status di baris pertama, scene + pesan di bawahnya,
+     bukan lima kolom yang terpotong di kanan. */
+  .log-row {
+    grid-template-columns: 58px minmax(0, 1fr) auto;
+    grid-template-areas: "time stage status" ". scene scene" ". msg msg";
+    row-gap: 1px; padding: 6px 8px;
+  }
+  .log-time { grid-area: time; }
+  .log-scene { grid-area: scene; }
+  .log-stage { grid-area: stage; }
+  .log-status { grid-area: status; }
+  .log-msg { grid-area: msg; }
+  .log-row > span:empty { display: none; }
+  .log-detail { padding-left: 74px; overflow-wrap: anywhere; }
+
+  .merge-panel { padding: 14px; }
+
+  /* Live Monitoring */
+  .lm-select-row { gap: 8px; }
+  .lm-label { flex-basis: 100%; }
+  #lmAreaSelect { flex: 1 1 0; }
+  #lmAddBtn { flex: none; padding: 10px 14px; }
+  .lm-area-list { grid-template-columns: 1fr; }
+  .lm-area-meta { gap: 8px 12px; }
+  .lm-meta-actions { flex-basis: 100%; gap: 8px; }
+  .lm-meta-actions .lm-ret { flex-basis: 100%; }
+  .lm-meta-actions .btn { flex: 1 1 auto; }
+  .lm-head h2 { font-size: 18px; }
+  .lm-status { font-size: 15px; }
+  /* Dua kolom, bukan satu: delapan citra bertumpuk satu per baris membuat
+     halaman sepanjang belasan layar. */
+  .lm-row-2, .lm-row-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .lm-tile { padding: 7px; gap: 6px; }
+  .lm-tile-head { font-size: 12px; flex-wrap: wrap; }
+  .lm-legend { font-size: 11px; gap: 6px; }
+}
+
+/* ---- Mobile polish: Create Dataset & Dataset Catalog ---- */
+@media (max-width: 560px) {
+  /* Kartu lokasi lebih ringkas: tiga baris dirapatkan supaya lebih banyak
+     lokasi terlihat tanpa menggulung. */
+  .loc-section .region-grid { gap: 8px; }
+  .region-card { padding: 9px 10px 9px 12px; }
+  .region-name { font-size: 13px; }
+  .region-bbox { font-size: 11px; margin-top: 2px; }
+  .region-meta { margin-top: 4px; }
+  .region-area { font-size: 11.5px; }
+  .src-badge { font-size: 10px; padding: 1px 6px; }
+  .section-title { margin-bottom: 12px; }
+  .config-section .field input, .config-section .field select { min-height: 42px; }
+  .wizard-nav .btn { min-height: 44px; }
+
+  /* Kartu dataset: ring + judul di atas, chip sumber selebar kartu. */
+  .card-head { flex-wrap: wrap; align-items: center; }
+  .card-info { flex: 1 1 0; }
+  .card-title-row { gap: 8px; }
+  .card-sources { margin-top: 10px; }
+  .card-sources .chip { font-size: 11px; padding: 2px 8px; }
+  .card-persource, .card-fusion { font-size: 12px; line-height: 1.5; }
+  /* Legenda progres: dua kolom rata, bukan rangkaian titik yang membungkus acak. */
+  .ring-legend { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 10px; font-size: 11.5px; }
+  .ring-legend-item { white-space: normal; }
+  .stat-label { font-size: 11px; }
+  /* Log dibatasi tingginya, menggulung di dalam kotaknya sendiri. */
+  .live-logs { max-height: 260px; overflow-y: auto; }
+  .log-row { font-size: 11.5px; }
+  .card-actions { margin-top: 12px; }
+}

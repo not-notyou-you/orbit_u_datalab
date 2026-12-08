@@ -406,6 +406,18 @@ def is_legacy_layout(dataset_root: Path) -> bool:
     return bool(list_date_dirs(dataset_root))
 
 
+def _legacy_date_dir(dataset_id: int, dataset_name: str, scene_key: str) -> Path | None:
+    """{YYYYMMDD}/ milik scene ini kalau dataset-nya berlayout lama, else None.
+
+    Dataset pra-relayout tidak dimigrasi (D15), jadi pembaca path harus tetap
+    bisa menemukan berkasnya di bawah folder tanggal -- tanpa ini panel
+    Details/Preview dataset lama tampil kosong padahal datanya utuh di disk."""
+    root = get_dataset_root(dataset_id, dataset_name)
+    if not is_legacy_layout(root):
+        return None
+    return root / scene_date_key(scene_key)
+
+
 def list_dates(dataset_id: int, dataset_name: str) -> list[str]:
     """Tanggal (YYYYMMDD) yang benar-benar punya berkas di dataset ini.
 
@@ -464,6 +476,15 @@ def get_scene_dir(
     get_scene_dir(2, "Hakim D1", "silver", "sentinel1", "S1A_...")
         -> data/datasets/2_Hakim_D1/_work/S1A_.../silver/sentinel1
     """
+    legacy = _legacy_date_dir(dataset_id, dataset_name, scene_key)
+    if legacy is not None:
+        # Layout lama: {YYYYMMDD}/{tier}/{source}/[{scene}/]. Kunci tanggal
+        # (MODIS/GPM) berkasnya langsung di folder source.
+        tier_n, source_n = validate_tier_source(tier, source)
+        src_dir = legacy / tier_n / source_n
+        slug = scene_slug(scene_key)
+        return src_dir if _DATE_DIR_RE.match(slug) else src_dir / scene_key
+
     tier_u = normalize_tier(tier).upper()
     level = level_for_tier(tier_u)
     if level is not None:
@@ -500,7 +521,11 @@ def get_fusion_dir(dataset_id: int, dataset_name: str, scene_key: str) -> Path:
     satu folder berisi seluruh deret waktu jauh lebih berguna untuk konsumen
     yang memang ingin menumpuknya jadi satu array. `scene_key` dipertahankan
     di tanda tangan karena pemanggilnya masih meneruskannya, tapi tidak lagi
-    memengaruhi path."""
+    memengaruhi path -- kecuali untuk dataset berlayout lama, yang fusion-nya
+    masih di {YYYYMMDD}/fusion/."""
+    legacy = _legacy_date_dir(dataset_id, dataset_name, scene_key)
+    if legacy is not None:
+        return legacy / FUSION_DIRNAME
     return get_dataset_root(dataset_id, dataset_name) / FUSION_DIRNAME
 
 
@@ -528,6 +553,10 @@ def get_preview_dir(dataset_id: int, dataset_name: str, scene_key: str) -> Path:
 
     Sama seperti fusion, lintas-source dan lepas dari folder tanggal. Di
     dalamnya ada subfolder per level lalu per `PREVIEW_KINDS`."""
+    legacy = _legacy_date_dir(dataset_id, dataset_name, scene_key)
+    if legacy is not None:
+        # Dataset berlayout lama: preview masih di {YYYYMMDD}/preview/.
+        return legacy / PREVIEW_DIRNAME
     return get_dataset_root(dataset_id, dataset_name) / PREVIEW_DIRNAME
 
 
@@ -790,7 +819,9 @@ def list_sourceless_scenes(dataset_id: int, dataset_name: str, tier: str) -> lis
         )
     root = get_dataset_root(dataset_id, dataset_name)
 
-    legacy = [d.name for d in list_date_dirs(root) if (d / tier).is_dir()]
+    # Folder lama tetap bernama "fusion" walau tier-nya sekarang "fused".
+    legacy_name = FUSION_DIRNAME if tier in _FUSION_TIER_NAMES else tier
+    legacy = [d.name for d in list_date_dirs(root) if (d / legacy_name).is_dir()]
     if legacy:
         return legacy
 
@@ -831,7 +862,8 @@ def get_scene_files(
     if not p.exists():
         return []
 
-    if level_for_tier(tier) is not None:
+    legacy = _legacy_date_dir(dataset_id, dataset_name, scene_key) is not None
+    if level_for_tier(tier) is not None and not legacy:
         # Laci final memuat semua tanggal sekaligus, jadi scene disaring lewat
         # nama berkas. Untuk kunci tanggal (MODIS/GPM) itu tanggalnya; untuk
         # Sentinel-1 product_identifier-nya ikut jadi prefiks nama berkas,
@@ -869,6 +901,10 @@ def get_preview_date_files(
     dataset di setiap tanggal. Berkas tanpa tanggal di namanya (sidecar
     bersama dari render lama) tidak ikut — dia bukan milik tanggal mana pun
     secara pasti."""
+    if _legacy_date_dir(dataset_id, dataset_name, date_key_str) is not None:
+        # Layout lama: foldernya sudah per tanggal dan nama berkasnya tanpa
+        # tanggal, jadi seluruh isinya milik tanggal ini.
+        return _files_under(get_preview_dir(dataset_id, dataset_name, date_key_str))
     want = scene_date_key(date_key_str)
     return [
         f for f in _files_under(get_preview_dir(dataset_id, dataset_name, date_key_str))
@@ -885,7 +921,9 @@ def get_sourceless_scene_files(
     if TIER_SOURCES[tier]:
         raise ValueError(f"Tier {tier!r} has a per-source level — use get_scene_files().")
     root = get_dataset_root(dataset_id, dataset_name)
-    legacy_dir = root / scene_date_key(scene_key) / tier
+    legacy_dir = root / scene_date_key(scene_key) / (
+        FUSION_DIRNAME if tier in _FUSION_TIER_NAMES else tier
+    )
     if legacy_dir.is_dir():
         return _files_under(legacy_dir)
 

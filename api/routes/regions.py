@@ -66,7 +66,7 @@ def _derive_region_code(sess, name: str, explicit: str | None) -> str:
 
 
 @router.get("", response_model=RegionListResponse, summary="List locations")
-async def list_regions(
+def list_regions(
     db: DatabaseClient = Depends(get_db),
     q: str | None = Query(None, description="Filter by location name/code (case-insensitive)"),
     include_deleted: bool = Query(False, description="Also include locations that have been deleted"),
@@ -95,7 +95,7 @@ async def list_regions(
 
 
 @router.get("/geocode", response_model=GeocodeSearchResponse, summary="Search locations via OpenStreetMap")
-async def search_geocode(
+def search_geocode(
     q: str = Query(..., min_length=2, description="Location name to search for"),
     limit: int = Query(5, ge=1, le=20),
     country: str = Query("id", description="ISO-2 country code, leave empty for global"),
@@ -111,7 +111,7 @@ async def search_geocode(
 
 
 @router.post("", response_model=RegionItem, status_code=201, summary="Add a location")
-async def create_region(
+def create_region(
     req: RegionCreateRequest,
     db: DatabaseClient = Depends(get_db),
 ) -> RegionItem:
@@ -153,7 +153,7 @@ async def create_region(
 
 
 @router.patch("/{region_id}", response_model=RegionItem, summary="Update a location")
-async def update_region(
+def update_region(
     region_id: int,
     req: RegionUpdateRequest,
     db: DatabaseClient = Depends(get_db),
@@ -185,7 +185,7 @@ async def update_region(
 
 
 @router.delete("/{region_id}", response_model=OkResponse, summary="Delete a location (soft delete)")
-async def delete_region(region_id: int, db: DatabaseClient = Depends(get_db)) -> OkResponse:
+def delete_region(region_id: int, db: DatabaseClient = Depends(get_db)) -> OkResponse:
     with db.session() as sess:
         region = sess.get(RegionOfInterest, region_id)
         if region is None:
@@ -204,7 +204,7 @@ async def delete_region(region_id: int, db: DatabaseClient = Depends(get_db)) ->
 
 
 @router.post("/{region_id}/restore", response_model=RegionItem, summary="Restore a deleted location")
-async def restore_region(region_id: int, db: DatabaseClient = Depends(get_db)) -> RegionItem:
+def restore_region(region_id: int, db: DatabaseClient = Depends(get_db)) -> RegionItem:
     with db.session() as sess:
         region = sess.get(RegionOfInterest, region_id)
         if region is None:

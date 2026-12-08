@@ -74,6 +74,14 @@ API_PORT=8000
 API_DEBUG=false
 AUTO_RESUME_JOBS=true    # resume interrupted jobs on startup
 
+# Access control (api/auth.py, DECISIONS.md D29)
+SESSION_SECRET=<random>      # signs login cookies (D33)
+API_KEY=<random, 16+ chars>  # admin key for scripts/curl; required by docker-compose
+SESSION_TTL_HOURS=12         # browser sign-in lifetime
+COOKIE_SECURE=false          # true behind a TLS-terminating proxy that talks plain HTTP to uvicorn
+CORS_ORIGINS=                # comma-separated extra browser origins; empty = same-origin only
+FORWARDED_ALLOW_IPS=127.0.0.1  # Docker CMD: proxies trusted for X-Forwarded-For
+
 # ESA Copernicus (register at dataspace.copernicus.eu) — NOT in .env.example,
 # add these yourself; module1_download.py reads them at call time.
 COPERNICUS_USER=<email>
@@ -123,52 +131,35 @@ LIVE_RESULT_SHOW_S=900             # how long the "last cycle result" note stays
 
 All data access is through authorized APIs — not scraping. The CDSE token is cached per process and shared by every download thread (refreshed shortly before expiry or when the server rejects it), rather than one login per scene. A NASA 401/403 fails fast and raises a "NASA_EARTHDATA_TOKEN is invalid or expired" alert in the UI instead of being retried.
 
-## Docker (Optional)
+## Docker
 
-The real `docker-compose.yml` (repo root):
+`Dockerfile` + `docker-compose.yml` (repo root) run PostgreSQL (PostGIS + TimescaleDB) and the API:
 
-```yaml
-services:
-  db:
-    image: timescale/timescaledb-ha:pg14-latest
-    container_name: sentinel1_db
-    environment:
-      POSTGRES_DB: sentinel1_flood
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
-    ports: ["5432:5432"]
-    volumes:
-      - pgdata:/var/lib/postgresql/data
-      - ./database/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql
-      - ./database/seed_data.sql:/docker-entrypoint-initdb.d/02_seed.sql
-      - ./database/indexes.sql:/docker-entrypoint-initdb.d/03_indexes.sql
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d sentinel1_flood"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-  api:
-    build: .
-    container_name: sentinel1_api
-    depends_on:
-      db: { condition: service_healthy }
-    environment:
-      DB_HOST: db
-      DB_PORT: 5432
-      DB_NAME: sentinel1_flood
-      DB_USER: postgres
-      DB_PASSWORD: postgres
-      API_HOST: 0.0.0.0
-      API_PORT: 8000
-    ports: ["8000:8000"]
-    volumes: [".:/app", "./processed:/app/processed"]
-    command: uvicorn api.main:app --host 0.0.0.0 --port 8000 --reload
-volumes:
-  pgdata:
+```bash
+cp .env.example .env        # fill DB_PASSWORD, API_KEY, COPERNICUS_*, NASA_EARTHDATA_TOKEN
+docker compose up -d --build
+# http://localhost:8000      landing page
+# http://localhost:8000/app  application (asks for the access key)
+docker compose up -d db     # database only, e.g. to run uvicorn on the host
 ```
-Note `database/migrations/*.sql` are **not** mounted into `docker-entrypoint-initdb.d/` — only `schema.sql`, `seed_data.sql`, `indexes.sql` are. A fresh container needs the migrations applied by hand afterwards, same as the "Database Setup" loop above.
 
----
+What the setup guarantees:
+
+- **No secrets in the compose file.** `DB_PASSWORD` and `API_KEY` come from `.env`, and compose refuses to start when either is empty. The API container reads the whole `.env` (`env_file`). `DB_HOST` and `DATABASE_URL` are overridden to point at the `db` service.
+- **Complete schema on first start.** `database/docker-init.sh` runs `schema.sql` → `migrations/*.sql` → `indexes.sql` → `seed_data.sql` with `ON_ERROR_STOP` the first time the `pgdata` volume is empty. A failing file aborts the init instead of leaving a half-built database. The old setup mounted only `schema.sql`, `seed_data.sql` and `indexes.sql`, so tables from migrations (`live_areas`, ...) were missing.
+- **The database is not exposed to the network.** It is published on `127.0.0.1:${DB_PORT}` only, and the API reaches it over the internal compose network.
+- **Production server settings.** The image is two-stage: wheels are compiled in a builder, and the runtime image has no compiler and runs as a non-root `datalab` user. uvicorn runs without `--reload`, with `--workers 1` (the LiveScheduler and job queue live in-process, D6), and with `--proxy-headers`. There is a `HEALTHCHECK` on `/api/health`.
+- **Data survives container rebuilds.** `./data`, `./logs` and `./logs_pipeline` are bind-mounted. Source code is baked into the image rather than mounted.
+
+`.gitattributes` forces LF for `*.sh`/`Dockerfile`. With Git for Windows' `core.autocrlf=true` they would otherwise be checked out CRLF and fail inside Linux containers.
+
+**Behind a reverse proxy (HTTPS):**
+
+- Forward to port 8000.
+- Set `COOKIE_SECURE=true`.
+- Set `FORWARDED_ALLOW_IPS` to the proxy's address so the real client IP is used for login rate limiting.
+
+**Moving an existing deployment from the old compose file:** the old file mounted the volume at `/var/lib/postgresql/data`, but the `timescaledb-ha` image keeps its data in `/home/postgres/pgdata`. Data from that setup was therefore not in the volume. Take a `pg_dump` from the running container before switching.
 
 ## Disk Layout
 
@@ -208,6 +199,43 @@ detects them and the UI shows a legacy-layout notice instead of a tree built
 from vocabulary that no longer applies to their files.
 
 Storage per Sentinel-1 scene: ~2.4 GB (all tiers) or ~0.25 GB (COG+FUSED only).
+
+---
+
+## Starter Kit (`starter_kit/`)
+
+A separate, downloadable Python project, not part of the server: nothing under `api/` or `etl/` imports it, and its dependencies (PyTorch, scikit-learn, statsmodels, Jupyter) are never installed in `venv/` or the Docker image. DOCS/DECISIONS.md D34.
+
+```
+starter_kit/
+├── manifest.toml            # single source of truth: components, files, dependencies, data needs
+├── orbitkit/                # the package
+│   ├── scan.py, reader.py, tracks.py, profile.py, rules.py   # read any DataLab output, decide what can run
+│   ├── config.py, grid.py, stack.py, labels.py, landmask.py, split.py, nb.py   # session: settings, grid, labels
+│   ├── metrics.py, stats.py, plotting.py, export.py, runtime.py, dl.py
+│   ├── eda.py
+│   ├── ts/                  # time series: data, baselines, conventional, deep, evaluate
+│   └── px/                  # pixel map: data, baselines, tabular, deep, evaluate
+├── notebooks_src/*.py       # notebook sources (percent format), the files to edit
+├── notebooks/*.ipynb        # built from notebooks_src by tools/nbbuild.py, committed
+├── tools/nbbuild.py         # stdlib-only notebook builder
+├── requirements/{core,eda,tabular,dl}.txt
+├── tests/                   # kit tests: run from starter_kit/ in the kit's own environment
+└── README.md, CREDITS.md, LICENSE, orbitkit.example.toml
+```
+
+When a user runs the kit, it writes only inside the kit folder: `orbitkit.toml`, `cache/` and `results/{eda,timeseries,pixelmap}/` (all git-ignored). It never writes into the data folder; extracted ZIP members go to the cache.
+
+**Build for the website** (`python scripts/build_starter_kit.py`, stdlib only, run with `venv/`):
+
+```
+starter_kit/manifest.toml ─┐
+starter_kit/notebooks_src ─┼─▶ scripts/build_starter_kit.py ─▶ web/starter-kit/manifest.json
+starter_kit/** (listed)  ──┘      (rebuild notebooks, validate)    web/starter-kit/files.json
+                                                                   web/starter-kit/orbitu-starter-kit.zip
+```
+
+The output is committed and served as static files by the `/` mount; `.dockerignore` keeps the ZIP in the image (`!web/starter-kit/*.zip`).
 
 ---
 

@@ -217,8 +217,12 @@ class DatasetManager:
         description: str | None = None,
         quality_settings: dict | None = None,
         generate_preview: bool = True,
+        created_by: int | None = None,
     ) -> dict:
         """Buat dataset + job pertamanya.
+
+        `created_by` = users.user_id pembuatnya (api/auth.py); None untuk
+        pemanggil non-browser (CLI, API key layanan).
 
         Jalur utama sekarang lewat `sources` (konfigurasi per-satelit).
         `tiers` dipertahankan sebagai jalur lama untuk pemanggil yang belum
@@ -253,6 +257,7 @@ class DatasetManager:
             generate_preview=generate_preview,
             dataset_kind="STANDARD",
             status="QUEUED",
+            created_by=created_by,
         )
 
         if sources is not None:
@@ -1298,6 +1303,12 @@ class DatasetManager:
             "preview_options": list(d.preview_options or []),
             "created_at": d.created_at,
             "updated_at": d.updated_at,
+            # Pembuat untuk kartu catalog. Hanya nama tampilan yang keluar,
+            # bukan username: endpoint ini publik dan username adalah separuh
+            # kredensial login. created_by_id dipakai UI untuk menentukan
+            # apakah tombol hapus/pause milik user yang sedang login.
+            "created_by_id": d.created_by,
+            "created_by_name": d.creator.display_name if d.creator is not None else None,
         }
         if detail:
             base.update({

@@ -1,0 +1,218 @@
+"""The data profile across DataLab output variations."""
+
+from __future__ import annotations
+
+import zipfile
+from datetime import date
+
+import pytest
+
+from fixtures import make_dataset, make_gold
+from orbitkit.profile import build_profile
+from orbitkit.rules import evaluate, load_manifest
+from orbitkit.scan import UNZIP_DIRNAME, scan
+
+SMALL = (24, 32)
+M = load_manifest()
+
+
+def _profile(root, **kw):
+    prof, obs, df = build_profile(root, manifest=M, **kw)
+    return prof, obs, df
+
+
+@pytest.mark.parametrize("strategy,layout,suffix", [
+    ("HYBRID", "strategy", "hybrid"),
+    ("CO_OCCURRENCE", "strategy", "cooccurrence"),
+    ("HYBRID", "legacy", None),
+])
+def test_strategies_and_layouts(tmp_path, strategy, layout, suffix):
+    make_dataset(tmp_path, strategy=strategy, layout=layout, shape=SMALL, n_dates=6)
+    prof, obs, df = _profile(tmp_path)
+    assert prof.chosen_series == f"{strategy}/PROCESSED"
+    s = prof.series_by_id()
+    assert s.layouts == [layout]
+    assert s.n_files == 6
+    assert "s1_vv" in s.label_sources and "modis_flood" in s.label_sources
+    assert {o.layout for o in obs} == {layout}
+    if suffix:
+        assert all(o.strategy == strategy for o in obs)
+
+
+def test_full_coverage_borrowed_s1(tmp_path):
+    make_dataset(tmp_path, strategy="FULL_COVERAGE", shape=SMALL, n_dates=6)
+    prof, _, df = _profile(tmp_path)
+    s = prof.series_by_id()
+    assert s.strategy == "FULL_COVERAGE"
+    # daily files, but only same-day Sentinel-1 counts as a label
+    assert s.n_files > s.n_obs["s1_vv"]
+    assert s.n_obs["s1_vv"] == 6
+    assert any(i.code == "full_coverage" for i in prof.issues)
+
+
+def test_modis_gpm_only(tmp_path):
+    make_dataset(tmp_path, strategy="FULL_COVERAGE", sources=("MODIS", "GPM"), shape=SMALL, n_dates=6,
+                 land_distance=False)
+    prof, _, _ = _profile(tmp_path)
+    s = prof.series_by_id()
+    assert s.label_sources == ["modis_flood"]
+    assert "sentinel1/VV" not in s.layers
+    assert any(i.code == "modis_labels" for i in prof.issues)
+    assert not any(i.code == "full_coverage" for i in prof.issues)
+    assert any(i.code == "no_land_distance" for i in prof.issues)
+
+
+def test_s1_only_single_source_flat(tmp_path):
+    make_dataset(tmp_path, strategy=None, sources=("SENTINEL1",), shape=SMALL, n_dates=6)
+    prof, _, _ = _profile(tmp_path)
+    s = prof.series_by_id()
+    assert s.id == "SINGLE_SOURCE/PROCESSED"
+    assert s.layouts == ["flat"]
+    assert s.label_sources[0] == "s1_vv" and "modis_flood" not in s.label_sources
+    assert not any(l.startswith("gpm/") for l in s.layers)
+
+
+def test_raw_and_processed_both_present(tmp_path):
+    make_dataset(tmp_path, levels=("RAW", "PROCESSED"), shape=SMALL, n_dates=5)
+    prof, _, _ = _profile(tmp_path)
+    ids = sorted(s.id for s in prof.series)
+    assert ids == ["HYBRID/PROCESSED", "HYBRID/RAW"]
+    assert prof.chosen_series == "HYBRID/PROCESSED"
+    raw = prof.series_by_id("HYBRID/RAW")
+    assert "gpm/rainfall_daily" in raw.layers
+    assert "gpm/rainfall_7d" in prof.series_by_id().layers
+    assert any(i.code == "several_series" for i in prof.issues)
+    prof2, _, _ = _profile(tmp_path, series="HYBRID/RAW")
+    assert prof2.chosen_series == "HYBRID/RAW"
+
+
+def test_missing_series_is_reported(tmp_path):
+    make_dataset(tmp_path, shape=SMALL, n_dates=4)
+    prof, _, _ = _profile(tmp_path, series="CO_OCCURRENCE/RAW")
+    assert any(i.code == "series_missing" for i in prof.issues)
+
+
+def test_tracks_detected(tmp_path):
+    make_dataset(tmp_path, shape=SMALL, n_dates=12, third_track=True)
+    prof, _, _ = _profile(tmp_path)
+    tracks = {t["track"]: t for t in prof.series_by_id().tracks}
+    assert len(tracks) == 3
+    dirs = {t["direction"] for t in tracks.values()}
+    assert dirs == {"ascending", "descending"}
+    assert {t["rel_orbit"] for t in tracks.values()} >= {112, 134, 61}
+    partial = [t for t in tracks.values() if t["median_coverage"] < 0.8]
+    assert len(partial) == 1
+
+
+def test_grid_variants_flagged(tmp_path):
+    make_dataset(tmp_path, layout="legacy", shape=SMALL, n_dates=5, grid_variants=True, land_distance=False)
+    prof, _, _ = _profile(tmp_path)
+    g = prof.series_by_id().grid
+    assert g["n_variants"] > 1 and not g["consistent"]
+    assert any(i.code == "grid_variants" for i in prof.issues)
+
+
+def test_reference_rasters(tmp_path):
+    make_dataset(tmp_path, shape=SMALL, n_dates=4, land_distance=True, water_occurrence=True)
+    prof, _, _ = _profile(tmp_path)
+    assert prof.reference.get("land_distance", "").endswith("land_distance.tif")
+    assert prof.reference.get("water_occurrence", "").endswith("water_occurrence.tif")
+
+
+def test_gold_cogs(tmp_path):
+    make_gold(tmp_path, shape=SMALL, n_dates=5)
+    prof, _, _ = _profile(tmp_path)
+    s = prof.series_by_id()
+    assert s.strategy == "GOLD"
+    assert "s1_vv" in s.label_sources
+    assert s.n_obs["s1_vv"] == 5
+
+
+def test_empty_folder(tmp_path):
+    (tmp_path / "nothing").mkdir()
+    prof, _, df = _profile(tmp_path / "nothing")
+    assert prof.series == [] and prof.chosen_series is None
+    assert prof.issues[0].code == "no_data"
+    data_comps = [c for c in prof.components if M["components"][c]["task"] in ("eda", "timeseries", "pixelmap")]
+    assert data_comps and not any(prof.components[c]["ok"] for c in data_comps)
+
+
+def test_zip_extracted_once_and_raw_ignored(tmp_path):
+    z = make_dataset(tmp_path, strategy=None, sources=("SENTINEL1",), shape=SMALL, n_dates=4, zip_as="s1.zip")
+    # a Sentinel-1 SAFE archive and a raw/ folder must never be opened
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    with zipfile.ZipFile(raw / "inner.zip", "w") as zf:
+        zf.writestr("fusion/fusion_20230101_processed.h5", b"not read")
+    with zipfile.ZipFile(tmp_path / "S1A_IW_GRDH_1SDV_20230101T000000_20230101T000025_046000_000000_0000.SAFE.zip", "w") as zf:
+        zf.writestr("x/fusion_20230102_processed.h5", b"not read")
+    res = scan(tmp_path)
+    assert [p.name for p in res.zips] == ["s1.zip"]
+    assert len(res.fusion) == 4
+    assert (z.parent / UNZIP_DIRNAME / "s1").is_dir()
+    assert not (raw / UNZIP_DIRNAME).exists()
+    stamp = z.parent / UNZIP_DIRNAME / "s1" / ".orbitkit_zip.json"
+    m0 = stamp.stat().st_mtime_ns
+    scan(tmp_path)
+    assert stamp.stat().st_mtime_ns == m0           # not re-extracted
+
+
+def test_zip_and_extracted_copy_not_double_counted(tmp_path):
+    make_dataset(tmp_path, shape=SMALL, n_dates=4)
+    ds = tmp_path / "dataset"
+    zp = tmp_path / "copy.zip"
+    with zipfile.ZipFile(zp, "w") as zf:
+        for f in ds.rglob("*.h5"):
+            zf.write(f, f.relative_to(ds).as_posix())
+    prof, _, _ = _profile(tmp_path)
+    assert prof.series_by_id().n_files == 4
+
+
+def test_partial_files_ignored(tmp_path):
+    make_dataset(tmp_path, shape=SMALL, n_dates=4)
+    (tmp_path / "dataset" / "fusion_20990101_processed.h5.partial").write_bytes(b"x")
+    prof, _, _ = _profile(tmp_path)
+    assert prof.series_by_id().n_files == 4
+    assert any(i.code == "partial_files" for i in prof.issues)
+
+
+def test_truncated_file_reported(tmp_path):
+    make_dataset(tmp_path, shape=SMALL, n_dates=4)
+    (tmp_path / "dataset" / "fusion_20990101_processed.h5").write_bytes(b"truncated")
+    prof, _, _ = _profile(tmp_path)
+    assert prof.series_by_id().n_files == 4
+    assert any(i.code == "file_unreadable" for i in prof.issues)
+
+
+# --------------------------------------------------------------------------- component rules
+
+def test_refusals_explain_and_hint(tmp_path):
+    make_dataset(tmp_path, shape=SMALL, n_dates=6)
+    prof, _, _ = _profile(tmp_path)
+    c = prof.components
+    assert c["eda"]["ok"]
+    assert not c["timeseries"]["ok"]
+    assert "30" in c["timeseries"]["reasons"][0] and "6" in c["timeseries"]["reasons"][0]
+    assert any("longer date range" in h for h in c["timeseries"]["hints"])
+    # models inherit the task's refusal
+    assert not c["ts-rf"]["ok"]
+    assert c["pixelmap"]["ok"] is False          # 6 < 8
+
+
+def test_patch_models_need_a_big_enough_grid(tmp_path):
+    make_dataset(tmp_path, shape=(20, 20), n_dates=12)
+    prof, _, _ = _profile(tmp_path)
+    v = evaluate(M, "px-contextcnn", prof, grid_hw=(12, 20))
+    assert not v.ok
+    assert any("pixels" in r for r in v.reasons)
+    assert evaluate(M, "px-contextcnn", prof, grid_hw=(20, 20)).ok     # 16 px patches fit
+    rf = evaluate(M, "px-rf", prof, grid_hw=(12, 20))
+    assert not any("pixels" in r for r in rf.reasons)   # pixel RF has no patch-size need
+
+
+def test_profile_cache_outside_data_folder(tmp_path):
+    make_dataset(tmp_path, shape=SMALL, n_dates=4)
+    _profile(tmp_path)
+    leftovers = [p for p in tmp_path.rglob(".orbitkit*")]
+    assert leftovers == []
+    assert list((tmp_path / "_kitcache" / "profile").glob("*.json"))

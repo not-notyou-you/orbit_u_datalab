@@ -1,0 +1,104 @@
+# Orbit-U Starter Kit: example configuration with every setting at its default.
+#
+# You normally do not copy this file by hand: `python -m orbitkit init PATH/TO/DOWNLOADS`
+# (or the first cells of notebooks/00_check_data.ipynb) writes orbitkit.toml for your data,
+# with the detected values as comments. Use this file as a reference for what can be set.
+# "auto" means: derived from your data when a notebook runs; the notebook prints the value and why.
+
+[data]
+# Folder with your DataLab downloads (ZIPs or extracted). Relative paths are relative to this file.
+folder = "../my_datalab_downloads"
+# Which series to use, e.g. "HYBRID/PROCESSED". "auto" = the one with most label-ready observations.
+series = "auto"
+# Path to land_distance.tif, "auto" (search the data folder) or "none".
+land_distance = "auto"
+# Path to water_occurrence.tif, "auto" or "none".
+water_occurrence = "auto"
+
+[run]
+# "quick" (CPU, small samples, few epochs; minutes) or "full" (as in the research notebooks; hours).
+mode = "quick"
+seed = 42
+# "auto", "cpu", "cuda" or "mps".
+device = "auto"
+# Folder for tables, figures, predictions and models.
+output = "results"
+cache = "cache"
+dpi = 150
+
+[grid]
+# Aggregation factor of the analysis grid. "auto" picks it from the grid size and mode.
+step = "auto"
+target_pixels_full = 200000
+target_pixels_quick = 40000
+
+[label]
+# "s1_vv", "s1_vh", "modis_flood" or "auto" (Sentinel-1 VV when present, else MODIS FLOOD).
+source = "auto"
+# "fixed" (threshold_db), "otsu" (fitted on the training period only).
+method = "fixed"
+# Water if backscatter is below this. -15 dB is a common starting value, not a standard.
+threshold_db = -15.0
+# Time series: fit one threshold per Sentinel-1 track on near-simultaneous pairs.
+calibrate_tracks = true
+# MODIS FLOOD classes counted as water (1 permanent, 2 recurrent, 3 flood).
+modis_flood_classes = [1, 2, 3]
+modis_min_fraction = 0.5
+# FULL_COVERAGE: accept Sentinel-1 borrowed from up to this many days away as a label.
+max_s1_offset_days = 0
+
+[filter]
+# Minimum share of land with valid data for a date to be used. "auto" = 30% of the best.
+min_coverage = "auto"
+coverage_full = 0.99
+coverage_partial = 0.85
+# List of track ids to drop, or "auto" (tracks that never cover the area well).
+drop_tracks = "auto"
+dedup_same_day = true
+qc_core_water = true
+max_intersection_loss = 0.02
+
+[landmask]
+# Land = land_distance > buffer_m (negative widens land into estuaries).
+buffer_m = 0.0
+# Without land_distance.tif: "edge_dark", "modis_permanent" or "none" (inland areas).
+fallback = "edge_dark"
+edge_dark_freq = 0.8
+edge_min_share = 0.01
+
+[case]
+name = "AOI centre"
+# Case-study point. "auto" = AOI centre; if mostly sea, the most dynamic window is used.
+lon = "auto"
+lat = "auto"
+radius_km = 5.0
+min_land = 0.3
+
+[status]
+# Flooded area for the "watch" status. "auto" = quantile of the training period.
+watch_km2 = "auto"
+warning_km2 = "auto"
+watch_quantile = 0.75
+warning_quantile = 0.9
+
+[ts]
+train_frac = 0.7
+val_frac = 0.15
+# Observation windows to try, e.g. [4, 6, 10]. "auto" scales them to the series length.
+lookbacks = "auto"
+# "aoi" (one series), "block" (one series per block) or "auto" (compared on validation).
+strategy = "auto"
+block_px = "auto"
+target_date_exog = true
+reference_track = "auto"
+
+[px]
+train_frac = 0.8
+val_frac = 0.1
+# Patch side for CNN/Transformer training. "auto" = 64, or less on small grids.
+patch = "auto"
+seq_len = 4
+nbr_size = 11
+perm_thresh = 0.75
+samples_per_scene = "auto"
+val_samples = "auto"

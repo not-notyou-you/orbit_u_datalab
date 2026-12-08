@@ -10,7 +10,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-<link rel="stylesheet" href="style.css?v=ux3">
+<link rel="stylesheet" href="style.css?v=ux26">
 </head>
 <body>
 
@@ -48,14 +48,21 @@
     </div>
     <div class="floatnav-tabs">
       <a class="tab" href="./">Home</a>
-      <button class="tab active" data-tab="create">Create Dataset</button>
+      <button class="tab active" data-tab="create" data-requires="user">Create Dataset</button>
       <button class="tab" data-tab="datasets">Dataset Catalog</button>
       <button class="tab" data-tab="live">Live Monitoring</button>
+      <a class="tab" href="models.html">Models</a>
+      <a class="tab" href="accounts.html" data-requires="admin">Accounts</a>
     </div>
-    <div class="status">
+    <div class="status" title="Connecting...">
       <span class="status-dot" id="statusDot"></span>
       <span id="statusLabel" class="status-label-text">Connecting...</span>
     </div>
+    <!-- Hanya tampil di layar sempit (lihat style.css, blok "Mobile"): di sana
+         navbar tidak bisa melebar lewat hover, jadi tab dibuka sebagai menu. -->
+    <button type="button" class="floatnav-menu" id="floatNavMenu" aria-label="Open menu" aria-expanded="false" aria-controls="floatNav">
+      <span></span><span></span><span></span>
+    </button>
   </nav>
 </div>
 
@@ -254,7 +261,7 @@
         <div class="lm-select-row">
           <label class="lm-label" for="lmAreaSelect">Live Area</label>
           <select id="lmAreaSelect"></select>
-          <button type="button" class="btn btn-primary" id="lmAddBtn">+ Add Area</button>
+          <button type="button" class="btn btn-primary" id="lmAddBtn" data-requires="admin">+ Add Area</button>
         </div>
         <div class="lm-area-list" id="lmAreaList"></div>
         <div class="lm-area-meta" id="lmAreaMeta"></div>
@@ -391,7 +398,9 @@
 <div class="toast-stack" id="toastStack"></div>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<script src="icons.js"></script>
-<script src="app.js?v=ux10"></script>
+<script src="icons.js?v=2"></script>
+<!-- auth.js menaruh login di navbar lalu memuat app.js (data-app) setelah status
+     login diketahui; lihat api/auth.py dan DOCS/DECISIONS.md D33 -->
+<script src="auth.js?v=12" data-app="app.js?v=ux18"></script>
 </body>
 </html>

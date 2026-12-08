@@ -6,6 +6,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 
+from api.auth import Principal, current_principal, require_dataset_manager
 from api.deps import get_db
 from etl.database_client import DatabaseClient, ProcessingJob, SatelliteScene
 from etl.dataset_manager import DatasetManager
@@ -20,7 +21,7 @@ logger = logging.getLogger(__name__)
     summary="Current pipeline status",
     description="Pipeline stage status for the most recently processed scene, used for the progress rail on the home page.",
 )
-async def current_pipeline_status(db: DatabaseClient = Depends(get_db)) -> dict:
+def current_pipeline_status(db: DatabaseClient = Depends(get_db)) -> dict:
     with db.session() as sess:
         latest_job = sess.execute(
             select(ProcessingJob).order_by(ProcessingJob.created_at.desc()).limit(1)
@@ -59,7 +60,13 @@ async def current_pipeline_status(db: DatabaseClient = Depends(get_db)) -> dict:
     summary="Retry a failed dataset job",
     description="Re-runs the latest pipeline job for a dataset, only if that job has status FAILED.",
 )
-async def trigger_pipeline(dataset_id: int, db: DatabaseClient = Depends(get_db)) -> dict:
+def trigger_pipeline(
+    dataset_id: int,
+    db: DatabaseClient = Depends(get_db),
+    principal: Principal | None = Depends(current_principal),
+) -> dict:
+    # Retry = mengelola dataset: hanya pembuatnya atau admin (D33).
+    require_dataset_manager(db, principal, dataset_id)
     mgr = DatasetManager(db)
     try:
         result = mgr.retry_dataset_job(dataset_id)

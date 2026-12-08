@@ -1,14 +1,19 @@
-# docker-compose.yml
-# Local development environment: PostgreSQL 14 + PostGIS + TimescaleDB
+# docker-compose.yml — PostgreSQL (PostGIS + TimescaleDB) + Orbit-U API
 #
-# Usage:
-#   docker-compose up -d        # start DB
-#   docker-compose down         # stop
-#   docker-compose down -v      # stop + delete volume
+# Persiapan (sekali):
+#   cp .env.example .env      # isi DB_PASSWORD, API_KEY, kredensial ESA/NASA
+#
+# Pakai:
+#   docker compose up -d --build   # DB + API (http://localhost:8000)
+#   docker compose up -d db        # DB saja, untuk menjalankan uvicorn di host
+#   docker compose down            # stop
+#   docker compose down -v         # stop + hapus volume database
+#
+# Nilai rahasia TIDAK ditulis di berkas ini. DB_PASSWORD dan API_KEY wajib ada
+# di .env -- compose menolak jalan bila kosong, alih-alih diam-diam memakai
+# password bawaan.
 #
 # Author: Julius Marselinus (BRONTO) - NIM 00000111989
-
-version: "3.9"
 
 services:
   db:
@@ -16,18 +21,21 @@ services:
     container_name: sentinel1_db
     restart: unless-stopped
     environment:
-      POSTGRES_DB:       sentinel1_flood
-      POSTGRES_USER:     postgres
-      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB:       ${DB_NAME:-sentinel1_flood}
+      POSTGRES_USER:     ${DB_USER:-postgres}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set in .env}
+    # Hanya bisa dijangkau dari mesin ini (untuk uvicorn di host / psql),
+    # tidak dari jaringan. API di container memakai jaringan internal compose.
     ports:
-      - "5432:5432"
+      - "127.0.0.1:${DB_PORT:-5432}:5432"
     volumes:
-      - pgdata:/var/lib/postgresql/data
-      - ./database/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql
-      - ./database/seed_data.sql:/docker-entrypoint-initdb.d/02_seed.sql
-      - ./database/indexes.sql:/docker-entrypoint-initdb.d/03_indexes.sql
+      - pgdata:/home/postgres/pgdata
+      # Skema lengkap: schema.sql -> migrations -> indexes -> seed
+      # (database/docker-init.sh). Hanya jalan saat volume masih kosong.
+      - ./database:/docker-entrypoint-initdb.d/sql:ro
+      - ./database/docker-init.sh:/docker-entrypoint-initdb.d/00_init.sh:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d sentinel1_flood"]
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-postgres} -d ${DB_NAME:-sentinel1_flood}"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -39,20 +47,22 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    # Seluruh .env (kredensial ESA/NASA, tuning pipeline, API_KEY) dibaca dari
+    # sini; nilai di `environment` di bawah menimpanya untuk koneksi internal.
+    env_file: .env
     environment:
-      DB_HOST:     db
-      DB_PORT:     5432
-      DB_NAME:     sentinel1_flood
-      DB_USER:     postgres
-      DB_PASSWORD: postgres
-      API_HOST:    0.0.0.0
-      API_PORT:    8000
+      DB_HOST: db
+      DB_PORT: 5432
+      # etl/reference_layers.py membaca DATABASE_URL langsung; versi di .env
+      # menunjuk localhost (host), yang dari dalam container salah alamat.
+      DATABASE_URL: postgresql+psycopg2://${DB_USER:-postgres}:${DB_PASSWORD}@db:5432/${DB_NAME:-sentinel1_flood}
+      API_KEY: ${API_KEY:?API_KEY must be set in .env}
     ports:
-      - "8000:8000"
+      - "${API_PORT:-8000}:8000"
     volumes:
-      - .:/app
-      - ./processed:/app/processed
-    command: uvicorn api.main:app --host 0.0.0.0 --port 8000 --reload
+      - ./data:/app/data
+      - ./logs:/app/logs
+      - ./logs_pipeline:/app/logs_pipeline
 
 volumes:
   pgdata:

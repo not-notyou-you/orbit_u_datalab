@@ -6,6 +6,8 @@ menyebut dengan tegas apa yang digabung.
 """
 from __future__ import annotations
 
+import os
+
 import h5py
 import numpy as np
 import pytest
@@ -49,7 +51,7 @@ def client(merge_env):
     from api.deps import get_db
 
     app.dependency_overrides[get_db] = lambda: object()
-    with TestClient(app) as c:
+    with TestClient(app, headers={"X-API-Key": os.environ["API_KEY"]}) as c:
         yield c
     app.dependency_overrides.clear()
 

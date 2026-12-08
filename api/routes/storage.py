@@ -14,6 +14,7 @@ Program: Sistem Informasi - Universitas Multimedia Nusantara
 from __future__ import annotations
 
 import logging
+import threading
 from pathlib import Path
 from typing import Literal
 
@@ -25,6 +26,7 @@ from etl import folder_manager as fm
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+_CLEANUP_LOCK = threading.Lock()
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -61,9 +63,9 @@ def _get_tier_paths() -> dict[str, list[Path]]:
     untuk semua tier dan cleanup-nya tidak pernah menghapus apa pun."""
     roots = _dataset_roots()
     paths = {
-        tier: [d for r in roots for d in fm.tier_dirs_under(r, tier)] for tier in fm.TIERS
+        tier: [d for r in roots for d in fm.tier_dirs_under(r, tier)] for tier in fm.ALL_TIERS
     }
-    paths["partial"] = [d for tier in fm.TIERS for d in paths[tier]]
+    paths["partial"] = [d for tier in fm.ALL_TIERS for d in paths[tier]]
     paths["all"] = [d for tier in _DERIVED_TIERS for d in paths[tier]]
     return paths
 
@@ -129,13 +131,17 @@ class CleanupResponse(BaseModel):
     summary="Storage summary",
     description="Shows disk usage per tier, including file counts.",
 )
-async def storage_summary() -> JSONResponse:
+def storage_summary() -> JSONResponse:
     tier_paths = _get_tier_paths()
     tiers = {}
     by_source: dict[str, dict] = {}
     total_mb = 0.0
+    # Nama tier lama dan D14 bisa menunjuk folder yang sama (bronze/aligned,
+    # gold/cog, fusion/fused), jadi total dan by_source hanya menghitung tiap
+    # folder sekali.
+    counted: set[Path] = set()
 
-    for tier_name in fm.TIERS:
+    for tier_name in fm.ALL_TIERS:
         size_mb = 0.0
         count   = 0
         sources: dict[str, dict] = {}
@@ -144,6 +150,10 @@ async def storage_summary() -> JSONResponse:
             info = _dir_info(tier_dir)
             size_mb += info["size_mb"]
             count   += info["file_count"]
+            first_seen = tier_dir not in counted
+            counted.add(tier_dir)
+            if first_seen:
+                total_mb += info["size_mb"]
             # Pecahan per source dibaca dari subfolder source di dalam tier.
             # Tier fusion tidak punya level itu (isinya gabungan semua
             # source), jadi dilewati -- sama seperti folder_manager.
@@ -154,11 +164,12 @@ async def storage_summary() -> JSONResponse:
                 agg = sources.setdefault(src, {"size_mb": 0.0, "file_count": 0})
                 agg["size_mb"] += sub["size_mb"]
                 agg["file_count"] += sub["file_count"]
+                if not first_seen:
+                    continue
                 tot = by_source.setdefault(src, {"size_mb": 0.0, "file_count": 0})
                 tot["size_mb"] += sub["size_mb"]
                 tot["file_count"] += sub["file_count"]
 
-        total_mb += size_mb
         tiers[tier_name] = {
             "size_mb":    round(size_mb, 2),
             "size_human": _human(size_mb),
@@ -242,7 +253,7 @@ async def storage_summary() -> JSONResponse:
     summary="List file per tier",
     description="List all files in a given tier (raw/bronze/silver/gold).",
 )
-async def list_files(tier: StorageTier) -> JSONResponse:
+def list_files(tier: StorageTier) -> JSONResponse:
     if tier == "all":
         raise HTTPException(400, "Tier 'all' is only for cleanup, not for listing")
 
@@ -273,7 +284,15 @@ async def list_files(tier: StorageTier) -> JSONResponse:
         "Use `dry_run=true` to see what would be deleted without actually deleting."
     ),
 )
-async def cleanup_storage(req: CleanupRequest) -> CleanupResponse:
+def cleanup_storage(req: CleanupRequest) -> CleanupResponse:
+    # Satu cleanup sekaligus: handler berjalan di threadpool, dan dua cleanup
+    # yang tumpang tindih saling berebut unlink/rmdir di folder yang sama
+    # (hasilnya laporan "error" palsu dan hitungan freed_mb ganda).
+    with _CLEANUP_LOCK:
+        return _cleanup_storage(req)
+
+
+def _cleanup_storage(req: CleanupRequest) -> CleanupResponse:
     tier_paths = _get_tier_paths()
     errors     = []
     deleted    = 0
@@ -358,5 +377,5 @@ async def cleanup_storage(req: CleanupRequest) -> CleanupResponse:
         "do not run this while the pipeline is actively downloading."
     ),
 )
-async def cleanup_partial(dry_run: bool = False) -> CleanupResponse:
-    return await cleanup_storage(CleanupRequest(tier="partial", dry_run=dry_run))
+def cleanup_partial(dry_run: bool = False) -> CleanupResponse:
+    return cleanup_storage(CleanupRequest(tier="partial", dry_run=dry_run))

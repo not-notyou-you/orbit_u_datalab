@@ -1,0 +1,4 @@
+# Machine-learning base for both tasks (Random Forest, SVR, metrics).
+scikit-learn>=1.3
+joblib>=1.3
+statsmodels>=0.14

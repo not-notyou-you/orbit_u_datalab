@@ -46,7 +46,6 @@ const state = {
   // terlihat). Kosong = semua terbuka seperti sebelumnya; per-kartu, bertahan
   // antar-polling sama seperti openScenes/openStructure.
   collapsedCards: new Set(),
-  openMenus: new Set(),
   // Panel "Gabungkan Dataset": accordion tunggal (bukan per-baris), karena
   // barisnya berbagi satu konteks (tanggal siap digabung hari ini).
   mergeCollapsed: false,
@@ -60,9 +59,19 @@ const state = {
   geoResults: [], pendingDeleteRegionId: null,
 };
 
-async function api(path, options) {
-  const opts = Object.assign({ headers: { 'Content-Type': 'application/json' } }, options || {});
+// X-Requested-With: wajib untuk POST/PATCH/DELETE yang diautentikasi cookie
+// (perlindungan CSRF, api/auth.py). 401 = sesi habis: web/auth.js menampilkan
+// form login, lalu permintaan ini diulang sekali.
+async function api(path, options, retried) {
+  const opts = Object.assign({}, options || {});
+  opts.headers = Object.assign(
+    { 'Content-Type': 'application/json', 'X-Requested-With': 'DataLab' },
+    (options && options.headers) || {});
   const res = await fetch(path, opts);
+  if (res.status === 401 && !retried && window.DatalabAuth) {
+    await window.DatalabAuth.reauth();   // reject = form login dibatalkan
+    return api(path, options, true);
+  }
   let data = null;
   try { data = await res.json(); } catch (e) {}
   if (!res.ok) {
@@ -146,7 +155,22 @@ function ringLegendHTML(layers) {
   ).join('') + '</div>';
 }
 
+// Status login dari web/auth.js (DOCS/DECISIONS.md D33). Tanpa auth.js
+// (mis. file dibuka langsung) semuanya dianggap anonim.
+const Auth = window.DatalabAuth || { user: null, isAdmin: () => false, canManage: () => false,
+  signIn: () => Promise.resolve(null), onChange: () => {} };
+const signedIn = () => !!Auth.user;
+
 function switchTab(name) {
+  // Create Dataset hanya untuk user yang login: minta login dulu, dan bila
+  // dibatalkan tetap di (atau pindah ke) catalog.
+  if (name === 'create' && !signedIn()) {
+    if (!document.querySelector('.view:not(.hidden)')) name = 'datasets';
+    else {
+      Auth.signIn('Sign in to create a dataset.').then(u => { if (u) switchTab('create'); });
+      return;
+    }
+  }
   document.querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
   document.querySelectorAll('.view').forEach(v => v.classList.toggle('hidden', v.id !== ('view-' + name)));
   document.getElementById('mapUI').classList.toggle('hidden', name !== 'create');
@@ -160,7 +184,23 @@ document.querySelectorAll('.tab[data-tab]').forEach(btn => btn.addEventListener(
 document.body.classList.add('tab-create');
 
 const floatNav = document.getElementById('floatNav');
-floatNav.querySelector('.floatnav-brand').addEventListener('click', () => floatNav.classList.toggle('expanded'));
+const floatNavMenu = document.getElementById('floatNavMenu');
+const isNarrow = () => window.matchMedia('(max-width: 900px)').matches;
+function setNavExpanded(open) {
+  floatNav.classList.toggle('expanded', open);
+  floatNavMenu.setAttribute('aria-expanded', String(open));
+  floatNavMenu.setAttribute('aria-label', open ? 'Close menu' : 'Open menu');
+}
+floatNav.querySelector('.floatnav-brand').addEventListener('click', () => setNavExpanded(!floatNav.classList.contains('expanded')));
+floatNavMenu.addEventListener('click', (e) => { e.stopPropagation(); setNavExpanded(!floatNav.classList.contains('expanded')); });
+// Di layar sempit tab tampil sebagai menu tarik-turun: tutup setelah memilih
+// tab atau mengetuk di luar navbar, supaya menu tidak menutupi konten.
+floatNav.querySelectorAll('.floatnav-tabs').forEach(t => t.addEventListener('click', (e) => {
+  if (e.target.closest('.tab') && isNarrow()) { setNavExpanded(false); if (document.activeElement) document.activeElement.blur(); }
+}));
+document.addEventListener('click', (e) => {
+  if (floatNav.classList.contains('expanded') && isNarrow() && !floatNav.contains(e.target)) setNavExpanded(false);
+});
 
 async function checkHealth() {
   try {
@@ -173,6 +213,7 @@ async function checkHealth() {
 function setStatus(kind, label) {
   document.getElementById('statusDot').className = 'status-dot ' + kind;
   document.getElementById('statusLabel').textContent = label;
+  document.getElementById('statusDot').parentElement.title = label;
 }
 checkHealth();
 setInterval(checkHealth, 15000);
@@ -424,6 +465,9 @@ function renderRegionCards() {
     card.addEventListener('click', (e) => {
       if (e.target.closest('.region-del')) return;
       selectRegion(id);
+      // Layout satu kolom: form konfigurasi ada di bawah daftar lokasi, jadi
+      // bawa pengguna ke sana setelah memilih (di desktop keduanya bersebelahan).
+      if (isNarrow()) document.querySelector('.config-section').scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
     card.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectRegion(id); }
@@ -509,11 +553,11 @@ function openAddLocationModal() {
     '<p class="geo-hint">Type at least 2 letters, then pick a result.</p>';
   setAddLocError('');
   setLocTab('search');
-  addLocModal.classList.remove('hidden');
+  TvFx.show(addLocModal);
   setTimeout(() => document.getElementById('geoSearchInput').focus(), 30);
 }
 
-function closeAddLocationModal() { addLocModal.classList.add('hidden'); }
+function closeAddLocationModal() { TvFx.hide(addLocModal); }
 
 document.getElementById('addLocationBtn').addEventListener('click', openAddLocationModal);
 document.getElementById('alCancel').addEventListener('click', closeAddLocationModal);
@@ -640,12 +684,12 @@ function openDeleteLocationModal(id) {
   state.pendingDeleteRegionId = id;
   document.getElementById('deleteLocationText').innerHTML =
     'Location <strong>' + escapeHTML(region.name) + '</strong> will be removed from the list.';
-  delLocModal.classList.remove('hidden');
+  TvFx.show(delLocModal);
 }
 
 function closeDeleteLocationModal() {
   state.pendingDeleteRegionId = null;
-  delLocModal.classList.add('hidden');
+  TvFx.hide(delLocModal);
 }
 
 document.getElementById('deleteLocationCancel').addEventListener('click', closeDeleteLocationModal);
@@ -1014,7 +1058,7 @@ function updateWizardRegion() {
   box.classList.toggle('empty', !region);
   box.textContent = region
     ? region.name + ' -- ' + fmtBBox(region.bbox)
-    : 'No location selected yet -- pick one from the left panel';
+    : 'No location selected yet -- pick one under Choose Location';
   renderWizardReview();
 }
 
@@ -1392,10 +1436,13 @@ function fusionLabelHTML(ds) {
 
 function cardShellHTML(ds) {
   const statusClass = statusToClass(ds.status);
-  const canPause = ['QUEUED', 'PREPARING', 'DOWNLOADING', 'PROCESSING'].includes(ds.status);
-  const canResume = ds.status === 'PAUSED';
-  const canRetry = ds.status === 'FAILED';
-  const canCancel = ['DOWNLOADING', 'PROCESSING'].includes(ds.status);
+  // Kontrol proses hanya untuk pembuat dataset atau admin (D33); server juga
+  // menolaknya, ini sekadar tidak menampilkan tombol yang pasti ditolak.
+  const manage = Auth.canManage(ds);
+  const canPause = manage && ['QUEUED', 'PREPARING', 'DOWNLOADING', 'PROCESSING'].includes(ds.status);
+  const canResume = manage && ds.status === 'PAUSED';
+  const canRetry = manage && ds.status === 'FAILED';
+  const canCancel = manage && ['DOWNLOADING', 'PROCESSING'].includes(ds.status);
   const canDownload = ds.total_size_bytes > 0;
   const spinning = ACTIVE_STATUSES.has(ds.status) && ds.status !== 'PAUSED';
   const prog = state.progress[ds.dataset_id];
@@ -1412,7 +1459,8 @@ function cardShellHTML(ds) {
             '" data-action="toggle-body" title="' + (collapsed ? 'Expand panel' : 'Collapse panel') +
             '" aria-label="' + (collapsed ? 'Expand panel' : 'Collapse panel') + '"><span class="chevron"></span></button>' +
         '</div>' +
-        '<div class="card-meta">' + escapeHTML(ds.location_label || '-') + ' &middot; ' + ds.date_start + ' - ' + ds.date_end + '</div>' +
+        '<div class="card-meta">' + escapeHTML(ds.location_label || '-') + ' &middot; ' + ds.date_start + ' - ' + ds.date_end +
+          ownerHTML(ds) + '</div>' +
         datasetProgressHTML(ds, prog) +
         // Chip per-satelit, bukan per-tier: tier bukan pilihan user dan namanya
         // tidak pernah muncul di layar lain, sementara "S1[R+P]" adalah persis
@@ -1432,27 +1480,152 @@ function cardShellHTML(ds) {
         etaStatHTML(ds, prog) +
       '</div>' +
       renderLogPanel(ds.dataset_id) +
-      // Baris utama hanya Download + kontrol proses; sisanya (Details, Report,
-      // Structure, Preview, Cancel, Delete) masuk menu "⋯".
-      '<div class="card-actions">' +
-        (canDownload ? '<a class="btn btn-primary" href="/api/datasets/' + ds.dataset_id + '/download">Download</a>' : '') +
-        (canPause ? '<button class="btn btn-warn" data-action="pause">Pause</button>' : '') +
-        (canResume ? '<button class="btn btn-accent" data-action="resume">Resume</button>' : '') +
-        (canRetry ? '<button class="btn btn-accent" data-action="retry">Retry</button>' : '') +
-        '<details class="card-more"' + (state.openMenus.has(String(ds.dataset_id)) ? ' open' : '') + '>' +
-          '<summary class="btn btn-ghost" title="More actions" aria-label="More actions">&#8943;</summary>' +
-          '<div class="card-more-menu">' +
-            '<button type="button" data-action="toggle-scenes">Details</button>' +
-            (canDownload ? '<a href="/api/datasets/' + ds.dataset_id + '/report" target="_blank">Report</a>' : '') +
-            (canDownload ? '<button type="button" data-action="toggle-structure">File structure</button>' : '') +
-            (canDownload ? '<button type="button" data-action="toggle-preview">Preview images</button>' : '') +
-            (canCancel ? '<button type="button" class="danger" data-action="cancel">Cancel processing</button>' : '') +
-            '<button type="button" class="danger" data-action="delete">Delete dataset</button>' +
-          '</div>' +
-        '</details>' +
-      '</div>' +
+      // Kontrol proses (hanya muncul saat relevan) di atas; di bawahnya satu
+      // baris tombol setara: Download, Details, Preview, Files, Report, Hapus.
+      // Label disembunyikan lewat container query saat kartu terlalu sempit.
+      ((canPause || canResume || canRetry || canCancel) ?
+        '<div class="card-actions">' +
+          (canPause ? '<button class="btn btn-warn" data-action="pause">Pause</button>' : '') +
+          (canResume ? '<button class="btn btn-accent" data-action="resume">Resume</button>' : '') +
+          (canRetry ? '<button class="btn btn-accent" data-action="retry">Retry</button>' : '') +
+          (canCancel ? '<button class="btn btn-ghost card-cancel" data-action="cancel">Cancel processing</button>' : '') +
+        '</div>' : '') +
+      cardToolbarHTML(ds, canDownload) +
     '</div>'
   );
+}
+
+// Ikon SVG garis (stroke = currentColor) untuk toolbar kartu.
+const CARD_ICONS = {
+  download: '<path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/>',
+  details: '<path d="M8 6h13M8 12h13M8 18h13"/><circle cx="3.5" cy="6" r="1"/><circle cx="3.5" cy="12" r="1"/><circle cx="3.5" cy="18" r="1"/>',
+  preview: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-9 9"/>',
+  files: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  report: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>',
+  refresh: '<path d="M20 11a8 8 0 0 0-14.9-3.9L4 9M4 4v5h5M4 13a8 8 0 0 0 14.9 3.9L20 15M20 20v-5h-5"/>',
+  trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/>',
+};
+function cardIcon(name) {
+  return '<svg class="ct-icon" viewBox="0 0 24 24" aria-hidden="true">' + CARD_ICONS[name] + '</svg>';
+}
+
+// Panel bawah kartu yang terbuka: satu saja per kartu (tab), supaya kartu
+// tidak memanjang karena tiga panel bertumpuk.
+const CARD_PANELS = {
+  'toggle-scenes': { set: 'openScenes', box: 'scenes-' },
+  'toggle-structure': { set: 'openStructure', box: 'structure-' },
+  'toggle-preview': { set: 'openPreview', box: 'previewbox-' },
+  'toggle-report': { set: 'openReport', box: 'reports-' },
+};
+state.openReport = new Set();
+
+// Tiga laporan per audiens (?audience=): engineer (default), analyst, weather.
+const REPORT_LINKS = [
+  ['', 'Engineering report', 'Pipeline, processing and data-quality report'],
+  ['?audience=analyst', 'Analyst report', 'Availability, statistics, trends and correlations'],
+  ['?audience=weather', 'Weather bulletin', 'Rainfall status against BMKG thresholds, extremes and inundation'],
+];
+function reportPanelHTML(id) {
+  return '<div class="report-links">' + REPORT_LINKS.map(([q, label, desc]) =>
+    '<a class="report-link" href="/api/datasets/' + id + '/report' + q + '" download>' +
+      cardIcon('report') + '<span><strong>' + label + '</strong><small>' + desc + '</small></span></a>'
+  ).join('') + '</div>';
+}
+
+// Laporan PDF dibuat sinkron di server (bisa puluhan detik). Dulu tautannya
+// target="_blank", jadi browser membuka tab kosong selama menunggu dan tab itu
+// tertinggal (atau menampilkan JSON error). Sekarang diunduh lewat fetch di
+// halaman yang sama: tombol menampilkan status, PDF disimpan sebagai blob, dan
+// error muncul sebagai toast.
+function filenameFromDisposition(header, fallback) {
+  if (!header) return fallback;
+  const star = /filename\*\s*=\s*[^']*''([^;]+)/i.exec(header);
+  if (star) { try { return decodeURIComponent(star[1].trim()); } catch (e) { /* lanjut */ } }
+  const plain = /filename\s*=\s*"?([^";]+)"?/i.exec(header);
+  return plain ? plain[1].trim() : fallback;
+}
+
+async function downloadReport(link) {
+  if (link.classList.contains('is-loading')) return;
+  const label = link.querySelector('strong');
+  const original = label ? label.textContent : '';
+  link.classList.add('is-loading');
+  link.setAttribute('aria-busy', 'true');
+  if (label) label.textContent = 'Generating report…';
+  try {
+    let res = await fetch(link.href, { credentials: 'same-origin' });
+    if (res.status === 401 && window.DatalabAuth) {
+      await window.DatalabAuth.reauth();
+      res = await fetch(link.href, { credentials: 'same-origin' });
+    }
+    if (!res.ok) {
+      let msg = 'Report failed (' + res.status + ')';
+      try { msg = (await res.json()).detail || msg; } catch (e) { /* bukan JSON */ }
+      throw new Error(msg);
+    }
+    const blob = await res.blob();
+    const name = filenameFromDisposition(res.headers.get('Content-Disposition'), 'report.pdf');
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    showToast('Report downloaded: ' + name, 'success');
+  } catch (err) {
+    showToast(err.message || 'Report download failed', 'error');
+  } finally {
+    link.classList.remove('is-loading');
+    link.removeAttribute('aria-busy');
+    if (label) label.textContent = original;
+  }
+}
+
+document.addEventListener('click', (ev) => {
+  const link = ev.target.closest && ev.target.closest('a.report-link');
+  if (!link || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.button !== 0) return;
+  ev.preventDefault();
+  downloadReport(link);
+});
+
+function cardToolbarHTML(ds, canDownload) {
+  const id = ds.dataset_id;
+  const off = canDownload ? '' : ' disabled aria-disabled="true"';
+  const tab = (action, set, icon, label, needsData) => {
+    const on = state[set].has(id);
+    return '<button type="button" class="ct-btn' + (on ? ' active' : '') + '" data-action="' + action +
+      '" aria-pressed="' + on + '" title="' + label + '"' + (needsData ? off : '') + '>' +
+      cardIcon(icon) + '<span class="ct-label">' + label + '</span></button>';
+  };
+  const link = (href, icon, label, extra) => canDownload
+    ? '<a class="ct-btn" href="' + href + '" title="' + label + '"' + (extra || '') + '>' +
+        cardIcon(icon) + '<span class="ct-label">' + label + '</span></a>'
+    : '<span class="ct-btn" aria-disabled="true" title="' + label + ' (no data yet)">' +
+        cardIcon(icon) + '<span class="ct-label">' + label + '</span></span>';
+  // Tautan Download tampil untuk semua orang; klik saat belum login dicegat
+  // web/auth.js yang meminta login dulu, lalu melanjutkan unduhan.
+  return '<div class="card-toolbar" role="toolbar" aria-label="Dataset actions">' +
+    link('/api/datasets/' + id + '/download', 'download', 'Download') +
+    tab('toggle-scenes', 'openScenes', 'details', 'Details', false) +
+    tab('toggle-preview', 'openPreview', 'preview', 'Preview', true) +
+    tab('toggle-structure', 'openStructure', 'files', 'Files', true) +
+    tab('toggle-report', 'openReport', 'report', 'Report', true) +
+    (Auth.canManage(ds)
+      ? '<button type="button" class="ct-btn ct-danger" data-action="delete" title="Delete dataset" aria-label="Delete dataset">' +
+          cardIcon('trash') + '</button>'
+      : '') +
+  '</div>';
+}
+
+// "by <nama>" di baris meta kartu. Dataset lama (sebelum akun per pengguna)
+// tidak punya pembuat tercatat.
+function ownerHTML(ds) {
+  if (!ds.created_by_name) return '';
+  const mine = Auth.user && ds.created_by_id === Auth.user.user_id;
+  return ' &middot; <span class="card-owner' + (mine ? ' is-mine' : '') + '">by <strong>' +
+    escapeHTML(mine ? 'you' : ds.created_by_name) + '</strong></span>';
 }
 
 function createDatasetCard(ds) {
@@ -1465,7 +1638,9 @@ function createDatasetCard(ds) {
     '<div class="card-structure' + (state.openStructure.has(ds.dataset_id) ? '' : ' hidden') + '" id="structure-' + ds.dataset_id + '"></div>' +
     '<div class="card-structure card-preview' + (state.openPreview.has(ds.dataset_id) ? '' : ' hidden') + '" id="previewbox-' + ds.dataset_id + '">' +
       '<div class="preview-section" id="preview-' + ds.dataset_id + '"></div>' +
-      '<div class="mask-section" id="masks-' + ds.dataset_id + '"></div></div>';
+      '<div class="mask-section" id="masks-' + ds.dataset_id + '"></div></div>' +
+    '<div class="card-scenes' + (state.openReport.has(ds.dataset_id) ? '' : ' hidden') + '" id="reports-' + ds.dataset_id + '">' +
+      reportPanelHTML(ds.dataset_id) + '</div>';
   bindCardShell(el, ds.dataset_id);
   if (state.openScenes.has(ds.dataset_id)) renderSceneTable(el.querySelector('.card-scenes'), ds.dataset_id);
   if (state.openStructure.has(ds.dataset_id)) renderStructurePanel(el.querySelector('.card-structure'), ds.dataset_id);
@@ -1475,16 +1650,24 @@ function createDatasetCard(ds) {
 
 function bindCardShell(el, id) {
   el.querySelectorAll('.card-shell [data-action]').forEach(btn => btn.addEventListener('click', () => {
-    const menu = btn.closest('.card-more');
-    if (menu) menu.open = false;
     handleCardAction(btn.dataset.action, id);
   }));
-  // Status buka/tutup menu "⋯" diingat supaya poll yang menulis ulang kartu
-  // tidak menutup menu yang sedang dipakai.
-  const more = el.querySelector('.card-shell .card-more');
-  if (more) more.addEventListener('toggle', () => {
-    if (more.open) state.openMenus.add(String(id)); else state.openMenus.delete(String(id));
+}
+
+// Tandai tombol tab yang aktif tanpa menulis ulang seluruh shell.
+function syncCardToolbar(id) {
+  const el = state.cardElements[id];
+  if (!el) return;
+  el.querySelectorAll('.card-toolbar [data-action^="toggle-"]').forEach(btn => {
+    const p = CARD_PANELS[btn.dataset.action];
+    const on = !!p && state[p.set].has(id);
+    btn.classList.toggle('active', on);
+    btn.setAttribute('aria-pressed', on);
   });
+  // Shell disimpan sebagai string pembanding; perbarui supaya poll berikutnya
+  // tidak menganggap kartu "berubah" lalu menulisnya ulang.
+  const ds = state.datasets.find(d => String(d.dataset_id) === String(id));
+  if (ds) el._shellHTML = cardShellHTML(ds);
 }
 
 // Hanya menulis ulang bagian "shell" (ring/status/stats/log/tombol) kalau
@@ -1642,21 +1825,25 @@ async function handleCardAction(action, id) {
       el.querySelector('.card-shell').innerHTML = el._shellHTML;
       bindCardShell(el, id);
     }
-  } else if (action === 'toggle-scenes') {
-    const box = document.getElementById('scenes-' + id);
-    box.classList.toggle('hidden');
-    if (!box.classList.contains('hidden')) { state.openScenes.add(id); renderSceneTable(box, id); }
-    else { state.openScenes.delete(id); }
-  } else if (action === 'toggle-structure') {
-    const box = document.getElementById('structure-' + id);
-    box.classList.toggle('hidden');
-    if (!box.classList.contains('hidden')) { state.openStructure.add(id); renderStructurePanel(box, id); }
-    else { state.openStructure.delete(id); }
-  } else if (action === 'toggle-preview') {
-    const box = document.getElementById('previewbox-' + id);
-    box.classList.toggle('hidden');
-    if (!box.classList.contains('hidden')) { state.openPreview.add(id); renderPreviewPanel(id); }
-    else { state.openPreview.delete(id); }
+  } else if (CARD_PANELS[action]) {
+    const wasOpen = state[CARD_PANELS[action].set].has(id);
+    // Tab: tutup semua panel kartu ini dulu, lalu buka yang diklik (kecuali
+    // memang sedang terbuka -- klik kedua menutupnya).
+    Object.values(CARD_PANELS).forEach(p => {
+      state[p.set].delete(id);
+      const b = document.getElementById(p.box + id);
+      if (b) b.classList.add('hidden');
+    });
+    if (!wasOpen) {
+      const p = CARD_PANELS[action];
+      state[p.set].add(id);
+      const box = document.getElementById(p.box + id);
+      box.classList.remove('hidden');
+      if (action === 'toggle-scenes') renderSceneTable(box, id);
+      else if (action === 'toggle-structure') renderStructurePanel(box, id);
+      else if (action === 'toggle-preview') renderPreviewPanel(id);
+    }
+    syncCardToolbar(id);
   }
 }
 
@@ -1725,6 +1912,14 @@ function drawDetailPanel(box, id) {
       detailStageHTML(id, 'fusion', st, st.size_bytes) +
     '</div>';
   }
+  // Petunjuk Starter Kit (web/starter-kit.html, DOCS/DECISIONS.md D34): unduhan
+  // dataset ini bisa langsung dipakai kit untuk analisis dan model banjir lokal.
+  if (srcKeys.length || data.fusion) {
+    html += '<p class="detail-kit">' + (ICONS.box || '') +
+      '<span><strong>Use with Starter Kit.</strong> Download this dataset (it can stay zipped) and analyse or ' +
+      'model floods on your own machine; <code>python -m orbitkit check</code> tells you which components it can run. ' +
+      '<a href="starter-kit.html">Get the Starter Kit</a></span></p>';
+  }
   const prog = state.progress[id];
   if (prog && prog.scenes.length) {
     html += '<div class="struct-title">Sentinel-1 pipeline status</div>' +
@@ -1743,8 +1938,8 @@ function drawDetailPanel(box, id) {
 }
 
 let pendingDeleteId = null;
-function openDeleteModal(id) { pendingDeleteId = id; document.getElementById('deleteModal').classList.remove('hidden'); }
-function closeDeleteModal() { document.getElementById('deleteModal').classList.add('hidden'); pendingDeleteId = null; document.getElementById('deleteForce').checked = false; }
+function openDeleteModal(id) { pendingDeleteId = id; TvFx.show(document.getElementById('deleteModal')); }
+function closeDeleteModal() { pendingDeleteId = null; TvFx.hide(document.getElementById('deleteModal'), () => { document.getElementById('deleteForce').checked = false; }); }
 document.getElementById('deleteCancel').addEventListener('click', closeDeleteModal);
 document.getElementById('deleteConfirm').addEventListener('click', async () => {
   const force = document.getElementById('deleteForce').checked;
@@ -1757,8 +1952,8 @@ document.getElementById('deleteConfirm').addEventListener('click', async () => {
 });
 
 let pendingCancelId = null;
-function openCancelModal(id) { pendingCancelId = id; document.getElementById('cancelModal').classList.remove('hidden'); }
-function closeCancelModal() { document.getElementById('cancelModal').classList.add('hidden'); pendingCancelId = null; }
+function openCancelModal(id) { pendingCancelId = id; TvFx.show(document.getElementById('cancelModal')); }
+function closeCancelModal() { TvFx.hide(document.getElementById('cancelModal')); pendingCancelId = null; }
 document.getElementById('cancelModalCancel').addEventListener('click', closeCancelModal);
 document.getElementById('cancelModalConfirm').addEventListener('click', async () => {
   const btn = document.getElementById('cancelModalConfirm');
@@ -1992,6 +2187,37 @@ function lmProgressHTML(a, withAlerts) {
 
 function lmArea() { return LM.areas.find(a => a.area_id === LM.areaId) || null; }
 
+// Toolbar Live: gaya sama dengan kartu Dataset Catalog (tombol setara,
+// label hilang saat sempit, hapus jadi ikon merah). Laporan dikumpulkan di
+// satu tab "Reports" alih-alih lima tombol berjejer.
+const LM_REPORT_LINKS = [
+  ['?audience=weather', 'Weather bulletin', 'Rainfall status against BMKG thresholds, extremes and inundation'],
+  ['?audience=analyst', 'Analyst report', 'Availability, statistics, trends and correlations'],
+  ['', 'Engineering report', 'Pipeline, processing and data-quality report'],
+  ['/json?audience=weather', 'JSON', 'Weather bulletin as JSON'],
+  ['?audience=weather&force=true', 'Regenerate', 'Regenerate the weather bulletin from the latest data'],
+];
+function lmToolbarHTML(a) {
+  const hasReports = a.dataset_id != null && a.scene_count > 0;
+  if (!hasReports) LM.reportOpen = false;
+  const label = t => '<span class="ct-label">' + t + '</span>';
+  // Konfigurasi Live hanya untuk admin (D33); yang lain hanya melihat.
+  const admin = Auth.isAdmin();
+  return '<div class="card-toolbar lm-toolbar" role="toolbar" aria-label="Area actions">' +
+      (admin ? '<button type="button" class="ct-btn" id="lmCheckBtn" title="Check now"' + (a.running ? ' disabled' : '') + '>' +
+        cardIcon('refresh') + label('Check now') + '</button>' : '') +
+      '<button type="button" class="ct-btn' + (LM.reportOpen ? ' active' : '') + '" id="lmReportBtn" title="Reports" aria-pressed="' + !!LM.reportOpen + '"' +
+        (hasReports ? '' : ' disabled') + '>' + cardIcon('report') + label('Reports') + '</button>' +
+      (admin ? '<button type="button" class="ct-btn ct-danger" id="lmDeleteBtn" title="Delete area" aria-label="Delete area">' + cardIcon('trash') + '</button>' : '') +
+    '</div>' +
+    (LM.reportOpen && hasReports
+      ? '<div class="lm-report-panel"><div class="report-links">' + LM_REPORT_LINKS.map(([q, t, d]) =>
+          '<a class="report-link" href="/api/datasets/' + a.dataset_id + '/report' + q + '" download title="' + d + '">' +
+            cardIcon('report') + '<span><strong>' + t + '</strong><small>' + d + '</small></span></a>').join('') +
+        '</div></div>'
+      : '');
+}
+
 function renderLmMeta() {
   const box = document.getElementById('lmAreaMeta');
   const a = lmArea();
@@ -2005,20 +2231,19 @@ function renderLmMeta() {
     '<span class="lm-meta-item">' + humanBytes(a.total_size_bytes) + '</span>' +
     '<span class="lm-meta-item">checked ' + (a.last_checked_at ? new Date(a.last_checked_at).toLocaleString('en-GB') : 'never') + '</span>' +
     (a.status_message ? '<span class="lm-meta-item lm-meta-msg">' + escapeHTML(a.status_message) + '</span>' : '') +
-    '<span class="lm-meta-actions">' +
+    (Auth.isAdmin() ? '<span class="lm-meta-actions">' +
       '<label class="lm-ret">Keep <select id="lmRetSelect">' + opts + '</select> scenes</label>' +
-      '<button type="button" class="btn btn-ghost btn-sm" id="lmCheckBtn"' + (a.running ? ' disabled' : '') + '>Check now</button>' +
-      (a.dataset_id != null && a.scene_count > 0
-        ? '<a class="btn btn-ghost btn-sm" href="/api/datasets/' + a.dataset_id + '/report" target="_blank">Report</a>' +
-          '<a class="btn btn-ghost btn-sm" href="/api/datasets/' + a.dataset_id + '/report/json" target="_blank">JSON</a>' +
-          '<a class="btn btn-ghost btn-sm" href="/api/datasets/' + a.dataset_id + '/report?force=true" target="_blank" title="Regenerate the report from the latest data">Regenerate</a>'
-        : '') +
-      '<button type="button" class="btn btn-danger btn-sm" id="lmDeleteBtn">Delete area</button>' +
-    '</span>' +
+    '</span>' : '') +
+    lmToolbarHTML(a) +
     lmProgressHTML(a);
-  document.getElementById('lmRetSelect').addEventListener('change', e => lmChangeRetention(a, parseInt(e.target.value, 10), e.target));
-  document.getElementById('lmCheckBtn').addEventListener('click', lmCheckNow);
-  document.getElementById('lmDeleteBtn').addEventListener('click', () => lmConfirm(
+  const retSel = document.getElementById('lmRetSelect');
+  if (retSel) retSel.addEventListener('change', e => lmChangeRetention(a, parseInt(e.target.value, 10), e.target));
+  const checkBtn = document.getElementById('lmCheckBtn');
+  if (checkBtn) checkBtn.addEventListener('click', lmCheckNow);
+  const repBtn = document.getElementById('lmReportBtn');
+  if (repBtn) repBtn.addEventListener('click', () => { LM.reportOpen = !LM.reportOpen; renderLmMeta(); });
+  const delBtn = document.getElementById('lmDeleteBtn');
+  if (delBtn) delBtn.addEventListener('click', () => lmConfirm(
     'Delete area "' + a.name + '"?',
     'All imagery and previews for this area will be permanently deleted (' + humanBytes(a.total_size_bytes) + '). Logs and summary figures are kept for auditing.',
     async () => {
@@ -2055,7 +2280,8 @@ async function loadLmCard() {
   const a = lmArea();
   if (!a) {
     box.innerHTML = '<div class="lm-empty"><p>No Live Areas yet.</p>' +
-      '<p class="lm-dim">Add an area to monitor inundation &amp; rainfall automatically.</p></div>';
+      '<p class="lm-dim">' + (Auth.isAdmin() ? 'Add an area to monitor inundation &amp; rainfall automatically.'
+        : 'No areas are being monitored yet. An administrator can add one.') + '</p></div>';
     return;
   }
   try {
@@ -2142,7 +2368,7 @@ function lmTile(key, scene) {
        : '<div class="lm-noimg">not available</div>') +
     '<div class="lm-tile-head"><span>' + LM_KEY_LABEL[key] + '</span>' +
       (nearest ? '<span class="lm-badge" title="Source data from the nearest date">nearest ' + lmDate(p.source_date) + '</span>' : '') + '</div>' +
-    (failed && src !== 'sentinel1' ? '<button type="button" class="lm-link lm-retry">Retry download</button>' : '') +
+    (failed && src !== 'sentinel1' && Auth.isAdmin() ? '<button type="button" class="lm-link lm-retry">Retry download</button>' : '') +
   '</div>';
 }
 
@@ -2259,15 +2485,15 @@ function lmConfirm(title, text, action) {
   document.getElementById('lmConfirmTitle').textContent = title;
   document.getElementById('lmConfirmText').textContent = text;
   lmConfirmAction = action;
-  document.getElementById('lmConfirmModal').classList.remove('hidden');
+  TvFx.show(document.getElementById('lmConfirmModal'));
 }
-document.getElementById('lmConfirmCancel').addEventListener('click', () => document.getElementById('lmConfirmModal').classList.add('hidden'));
+document.getElementById('lmConfirmCancel').addEventListener('click', () => TvFx.hide(document.getElementById('lmConfirmModal')));
 document.getElementById('lmConfirmOk').addEventListener('click', async () => {
   const btn = document.getElementById('lmConfirmOk');
   btn.disabled = true;
   try { if (lmConfirmAction) await lmConfirmAction(); }
   catch (err) { showToast(err.message, 'error'); }
-  finally { btn.disabled = false; document.getElementById('lmConfirmModal').classList.add('hidden'); }
+  finally { btn.disabled = false; TvFx.hide(document.getElementById('lmConfirmModal')); }
 });
 
 document.getElementById('lmAreaSelect').addEventListener('change', e => lmSelectArea(parseInt(e.target.value, 10) || null));
@@ -2275,15 +2501,15 @@ document.getElementById('lmAreaSelect').addEventListener('change', e => lmSelect
 function openLmAddModal(regionId) {
   const sel = document.getElementById('lmRegion');
   sel.innerHTML = (state.regions || []).map(r => '<option value="' + r.region_id + '"' + (r.region_id === regionId ? ' selected' : '') + '>' + escapeHTML(r.name) + '</option>').join('');
-  document.getElementById('lmAddModal').classList.remove('hidden');
+  TvFx.show(document.getElementById('lmAddModal'));
 }
 document.getElementById('lmAddBtn').addEventListener('click', async () => {
   if (!state.regions || !state.regions.length) { try { await loadRegions(); } catch (e) {} }
   openLmAddModal();
 });
-document.getElementById('lmAddCancel').addEventListener('click', () => document.getElementById('lmAddModal').classList.add('hidden'));
+document.getElementById('lmAddCancel').addEventListener('click', () => TvFx.hide(document.getElementById('lmAddModal')));
 document.getElementById('lmNewLocation').addEventListener('click', () => {
-  document.getElementById('lmAddModal').classList.add('hidden');
+  TvFx.hide(document.getElementById('lmAddModal'));
   state.lmReopenAdd = true;
   openAddLocationModal();
 });
@@ -2296,7 +2522,7 @@ document.getElementById('lmAddConfirm').addEventListener('click', async () => {
     const a = await api('/api/live/areas', { method: 'POST', body: JSON.stringify({
       region_id: parseInt(document.getElementById('lmRegion').value, 10),
       name: document.getElementById('lmName').value.trim() || null, retention }) });
-    document.getElementById('lmAddModal').classList.add('hidden');
+    TvFx.hide(document.getElementById('lmAddModal'));
     document.getElementById('lmName').value = '';
     showToast('Area "' + a.name + '" added, initial backfill started', 'success');
     // Daerah yang sudah punya scene tetap tampil; daerah baru muncul di daftar
@@ -2310,13 +2536,20 @@ document.getElementById('lmAddConfirm').addEventListener('click', async () => {
 
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
-    document.getElementById('deleteModal').classList.add('hidden');
-    document.getElementById('cancelModal').classList.add('hidden');
-    ['lmAddModal', 'lmConfirmModal'].forEach(id => document.getElementById(id).classList.add('hidden'));
+    ['deleteModal', 'cancelModal', 'lmAddModal', 'lmConfirmModal'].forEach(id => TvFx.hide(document.getElementById(id)));
   }
 });
 
-switchTab('create');
+// Pengunjung tanpa login mulai di catalog; tab Create tersembunyi baginya.
+switchTab(signedIn() ? 'create' : 'datasets');
+
+// Login/keluar mengubah tombol yang boleh tampil (kelola dataset, kontrol
+// Live untuk admin). Kartu membandingkan string shell-nya, jadi memuat ulang
+// daftar cukup untuk menulis ulang kartu yang berubah.
+Auth.onChange(() => {
+  if (!document.getElementById('view-datasets').classList.contains('hidden')) loadDatasets();
+  if (!document.getElementById('view-live').classList.contains('hidden')) loadLive();
+});
 
 
 // ---------------------------------------------------------------------------
@@ -2850,12 +3083,20 @@ function openPreviewLightbox(items, index) {
     lb.classList.toggle('single', items.length < 2);
   }
   function step(d) { cur = (cur + d + items.length) % items.length; show(); }
+  // Buka/tutup memakai efek TV (auth.js TvFx); pindah gambar tetap instan.
+  const panel = lb.querySelector('.lightbox-panel');
+  const backdrop = lb.querySelector('.lightbox-backdrop');
   function close() {
-    lb.classList.add('hidden');
-    document.body.classList.remove('lightbox-open');
     document.removeEventListener('keydown', onKey);
     lb.onclick = null; stage.onwheel = null; stage.onpointerdown = null; stage.ondblclick = null;
-    img.removeAttribute('src');
+    lb._tvClosing = true;
+    TvFx.off(panel, backdrop, () => {
+      if (!lb._tvClosing) return;                 // dibuka lagi sebelum selesai
+      lb._tvClosing = false;
+      lb.classList.add('hidden');
+      document.body.classList.remove('lightbox-open');
+      img.removeAttribute('src');
+    });
   }
   function onKey(e) {
     if (e.key === 'Escape') close();
@@ -2899,8 +3140,10 @@ function openPreviewLightbox(items, index) {
 
   document.addEventListener('keydown', onKey);
   document.body.classList.add('lightbox-open');
+  lb._tvClosing = false;
   lb.classList.remove('hidden');
   show();
+  TvFx.on(panel, backdrop);
 }
 
 function formatDateKey(key) {
@@ -3125,8 +3368,15 @@ async function renderMergePanel() {
         c.output_shape[0].toLocaleString('en-US') + ' px'
       : '-';
 
+    // Merge/Build Preview: user login. Re-merge (menimpa) dan Delete: admin
+    // (D33). Pengunjung tanpa login hanya melihat daftarnya.
+    const admin = Auth.isAdmin();
     let action;
-    if (c.already_merged) {
+    if (!signedIn()) {
+      action = c.already_merged
+        ? '<span class="merge-done">Already merged · ' + humanBytes(c.output_size_bytes || 0) + '</span>'
+        : '<span class="merge-done">Sign in to merge</span>';
+    } else if (c.already_merged) {
       // Berkas yang digabung sebelum preview ada tidak punya PNG. Merender
       // ulang dari HDF5-nya jauh lebih murah daripada menyuruh user menggabung
       // ulang belasan GB hanya untuk mendapat gambarnya.
@@ -3138,12 +3388,14 @@ async function renderMergePanel() {
           ? '<button class="btn btn-ghost btn-sm" data-preview-date="' +
               escapeHTML(c.date) + '">Build Preview</button>'
           : '') +
-        '<button class="btn btn-ghost btn-sm" data-merge-date="' +
-          escapeHTML(c.date) + '" data-merge-ids="' + c.dataset_ids.join(',') +
-          '" data-merge-overwrite="1">Re-merge</button>' +
-        '<button class="btn btn-ghost btn-sm btn-danger" data-delete-date="' +
-          escapeHTML(c.date) + '" data-delete-size="' +
-          (c.output_size_bytes || 0) + '">Delete</button>';
+        (admin
+          ? '<button class="btn btn-ghost btn-sm" data-merge-date="' +
+              escapeHTML(c.date) + '" data-merge-ids="' + c.dataset_ids.join(',') +
+              '" data-merge-overwrite="1">Re-merge</button>' +
+            '<button class="btn btn-ghost btn-sm btn-danger" data-delete-date="' +
+              escapeHTML(c.date) + '" data-delete-size="' +
+              (c.output_size_bytes || 0) + '">Delete</button>'
+          : '');
     } else {
       action =
         '<button class="btn btn-accent btn-sm" data-merge-date="' +
@@ -3241,10 +3493,13 @@ async function deleteMergeResult(btn) {
   // dibatalkan. Yang hilang cuma turunan -- stack sumbernya utuh, jadi tanggal
   // ini bisa digabung ulang -- dan kalimatnya mengatakan itu supaya user tidak
   // mengira sedang membuang hasil pemrosesan.
-  if (!window.confirm(
-      'Delete the merged output for ' + formatDateKey(date) + ' (' + humanBytes(size) +
-      ') and its previews?\n\n' +
-      'The source fusion stacks are not deleted, so this date can be merged again.')) {
+  if (!await TvFx.confirm({
+      title: 'Delete merged output?',
+      message: 'Delete the merged output for ' + formatDateKey(date) + ' (' + humanBytes(size) +
+        ') and its previews?\n\n' +
+        'The source fusion stacks are not deleted, so this date can be merged again.',
+      confirmText: 'Yes, Delete', danger: true,
+  })) {
     return;
   }
 
@@ -3292,9 +3547,12 @@ async function runMerge(btn) {
 
   // Konfirmasi eksplisit untuk gabung ulang: itu menimpa berkas yang sudah
   // ada. Penggabungan pertama tidak perlu ditanya -- tidak ada yang hilang.
-  if (overwrite && !window.confirm(
-      'A merged file for ' + formatDateKey(date) +
-      ' already exists and will be overwritten. Continue?')) {
+  if (overwrite && !await TvFx.confirm({
+      title: 'Overwrite merged file?',
+      message: 'A merged file for ' + formatDateKey(date) +
+        ' already exists and will be overwritten. Continue?',
+      confirmText: 'Overwrite', danger: true,
+  })) {
     return;
   }
 

@@ -109,7 +109,7 @@ axes, not one" untuk tabelnya.
 
 **Why**: CDSE and NASA Earthdata are authorized APIs with explicit authentication. "Scraping" implies unauthorized access and is factually incorrect. This matters for academic integrity and institutional cooperation.
 
-## D12: No Authentication on API (Deferred)
+## D12: No Authentication on API (Deferred) — superseded by D29
 
 **Decision**: API ships without auth. Add before any public exposure.
 
@@ -435,6 +435,58 @@ Audit grid keempat strip sekarang bersih (11 stack, 0 tidak cocok), dan kandidat
 
 **Konsekuensi**: label lama yang masih muncul di dokumen historis ("Buat Dataset", "Dataset Saya", "Pakai Config Sebelumnya", "Gabungkan Dataset", "format lama") merujuk ke elemen yang sama dengan nama barunya ("Create Dataset", "Dataset Catalog", "Reuse Previous Config", "Merge Datasets", legacy layout notice).
 
+## D29: Access Key Bersama + Sesi Cookie (Supersede D12; untuk browser digantikan D33)
+
+**Decision**: satu access key (env `API_KEY`) melindungi seluruh `/api/*` plus `/docs`, `/redoc`, `/openapi.json` ([api/auth.py](../api/auth.py)). Browser login sekali (`POST /api/auth/login`) dan menerima cookie sesi HttpOnly + `SameSite=Strict` bertanda tangan HMAC; klien non-browser mengirim `X-API-Key` atau `Authorization: Bearer`. Publik tanpa login: landing page + aset statis, `/api`, `/api/health`, `/api/orbits`, `/api/public/stats`, `/api/auth/*`. `API_KEY` kosong = hanya klien loopback tanpa header proxy yang dilayani (403 untuk yang lain). CORS tidak lagi `*`: bawaannya tanpa origin lain, opsional lewat `CORS_ORIGINS`.
+
+**Why**: audit pra-produksi menemukan endpoint penghapusan (`POST /api/storage/cleanup`, `DELETE /api/datasets/{id}`, `POST /api/live/clear`, ...) terbuka untuk siapa pun yang bisa membuka URL, ditambah `allow_origins=["*"]` dengan credentials. Cookie dipilih karena UI memuat preview, unduhan, dan PDF lewat `<img src>`/`<a href>` yang tidak bisa mengirim header. Satu key bersama, bukan akun per pengguna: platform ini dipakai satu lab, dan model user/role adalah perubahan skema yang belum dibutuhkan. Mode lokal tanpa key menjaga pengembangan di laptop tetap tanpa konfigurasi sambil memastikan server yang lupa diberi key tidak terbuka ke jaringan.
+
+**Konsekuensi**: POST/PUT/PATCH/DELETE yang hanya diautentikasi cookie wajib membawa `X-Requested-With: DataLab` (CSRF); `api()` di web/app.js menambahkannya. Landing page tidak lagi membaca daftar dataset/scene/area — angka agregatnya dari `/api/public/stats` (cache 60 detik). Mengganti `API_KEY` membatalkan semua sesi. Bila kelak butuh akun per orang, middleware `require_auth` adalah satu-satunya titik yang berubah.
+
+## D30: Handler Route Sinkron (`def`), Bukan `async def`
+
+**Decision**: seluruh handler di `api/routes/` adalah `def` biasa, yang dijalankan FastAPI di threadpool. Operasi yang dulu kebetulan aman karena berurutan kini dikunci eksplisit ([etl/keyed_lock.py](../etl/keyed_lock.py)): laporan per dataset (`ReportGenerator.generate`), merge/hapus/render ulang per tanggal (`api/routes/merge.py`), dan cleanup storage (satu kunci global).
+
+**Why**: handler `async def` yang memanggil SQLAlchemy sinkron, membaca disk, atau membangun PDF memblokir event loop — selama satu laporan dibuat, seluruh server (termasuk halaman web dan `/api/health`) tidak merespons. `tests/test_auth.py::test_api_route_handlers_are_not_coroutines` menjaga agar tidak ada handler yang kembali menjadi coroutine.
+
+**Konsekuensi**: PDF laporan dan JSON-nya kini ditulis atomik (`etl/atomic_write.py`); dulu pembuatan yang gagal di tengah jalan meninggalkan `report_*.pdf` separuh jadi yang lalu disajikan sebagai cache. Jumlah permintaan bersamaan dibatasi threadpool (40) dan pool koneksi DB (`DB_POOL_SIZE` + `DB_MAX_OVERFLOW`).
+
+## D31: Laporan per Audiens, dengan Ambang dari Regulasi/Standar
+
+**Modul**: [etl/report_analyst.py](../etl/report_analyst.py), [etl/report_weather.py](../etl/report_weather.py), [etl/report_rain_indices.py](../etl/report_rain_indices.py); `?audience=engineer|analyst|weather` di [api/routes/report.py](../api/routes/report.py). Isi: DOCS/REPORT.md, "Audience reports".
+
+**Decision**: selain laporan engineer (tetap default, tidak berubah), ada dua PDF+JSON terpisah: laporan *data analyst* dan buletin *pemantau cuaca* (peringatan dini). Tiga file terpisah, bukan satu PDF bertingkat, supaya tiap pembaca menerima dokumen pendek yang relevan; tiap audiens punya cache sendiri (`report-analyst_*`, `report-weather_*`, nama `report_*` lama dipertahankan).
+
+**Setiap ambang dan metode wajib punya rujukan** (tabel B1–B12 di REPORT.md): status & warna dari Perban BMKG 9/2022; ambang curah hujan tinggi dan kekeringan dari Perban BMKG 9/2019; kelas hujan harian BMKG; indeks ETCCDI; outlier modified z (NIST); tren Mann-Kendall + Sen + Hamed–Rao; kelengkapan bulanan WMO-No. 1203. Yang tidak punya dasar atau tidak didukung data **tidak dihitung**: SPI (WMO-No. 1090 butuh ≥ 20–30 tahun), R95p (butuh baseline 1961–1990), ambang dB air untuk Sentinel-1 (tidak ada nilai baku tunggal).
+
+**Why**: pemantau cuaca bekerja dengan status Waspada/Siaga/Awas BMKG; status yang dikarang sendiri akan menyesatkan. Perban 9/2022 hanya menetapkan tingkatan dan warna tanpa angka mm, sedangkan angka mm ada di Perban 9/2019 — itu yang dipakai.
+
+**Konsekuensi**:
+- Status di buletin adalah **indikator** menurut ambang BMKG yang diterapkan pada hujan GPM *teramati*, padahal regulasi menerapkannya pada prakiraan probabilistik BMKG; ini dicetak sebagai "not an official BMKG warning".
+- Data hilang tidak ditebak: jumlah periode tidak lengkap = batas bawah (hanya bisa memastikan ambang terlampaui), hitungan hari tanpa hujan yang terpotong = "≥ N hari"/undetermined.
+- `HEAVY_RAIN_MM = 20` di `report_forecast.py` sebenarnya batas bawah hujan *sedang* menurut BMKG (lebat = 50–100). Konstanta tidak diubah agar laporan engineer stabil; buletin memberi label yang benar. Perlu diputuskan terpisah apakah laporan engineer ikut dikoreksi.
+- WMO-No. 1203 dikutip lewat dokumen WMO CLINO (PDF aslinya tidak terjangkau saat implementasi) — verifikasi ulang bila dokumen asli tersedia.
+
+## D32: Halaman Models Statis dari Notebook, Aplikasi Streamlit Tetap Terpisah
+
+**Modul**: [web/models.html](../web/models.html), [web/models.js](../web/models.js), [web/models.css](../web/models.css), [scripts/build_models_content.py](../scripts/build_models_content.py), [scripts/models_src/](../scripts/models_src/). Isi: DOCS/INTERFACE.md, "Models Page".
+
+**Decision**: dua repo model yang memakai fusion HDF5 DataLab (Watch Wajo, Water on Jabodetabek) ditampilkan di `/models.html`, bertingkat studi → tahap → model, dengan isi yang **diekstrak dari notebook** oleh skrip build menjadi JSON + WebP statis di `web/models/`. Ringkasan per tahap/model ditulis manual di TOML dan digabung saat build. Aplikasi Streamlit tetap di-deploy terpisah dan hanya ditautkan; torch/streamlit tidak dipasang di server DataLab. Fitur "starter kit" ditunda; kemudian dibangun sebagai D34.
+
+**Why**:
+- Statis karena `/api/*` dilindungi key (D29) sedangkan halaman ini untuk pengunjung umum; file di `web/` sudah publik dan tidak menambah permukaan API.
+- Diekstrak, bukan disalin tangan, supaya angka dan gambar di website selalu sama dengan notebook; cukup build ulang bila notebook berubah.
+- Dimuat bertahap (index → meta studi → JSON satu tahap/model saat dibuka → gambar saat sel ditampilkan). Kode dikirim sebagai teks dan diwarnai di browser: HTML hasil pygments membuat JSON 5× lebih besar (±3,4 MB vs ±0,84 MB untuk kedua studi).
+- Teks UI mengikuti D28 (Inggris) dengan toggle Indonesia seperti Home, karena seluruh isi riset berbahasa Indonesia; ringkasan manual ditulis dua bahasa, isi notebook apa adanya.
+
+**Konsekuensi**:
+- Skrip build menghapus path pribadi (`C:\Users\<nama>\…`), nama kernel, dan peringatan tqdm yang memuat path dari JSON **dan** dari salinan `.ipynb` yang diunduh, lalu gagal bila pola terlarang masih ada. Notebook di repo model tidak disentuh.
+- Bab 7 Wajo ("Analisis Tambahan untuk Revisi") tampil sebagai "Analisis Lanjutan": label "(poin N)" dihapus dari judul, intro bab 7 (yang menyebut feedback dosen dan nomor poin) diganti teks netral, dan `revisi`/`REVISI` diganti `lanjutan`/`LANJUTAN` di seluruh sel, termasuk nama folder `hasil/lanjutan/` dan variabel `N_KONFIG_LANJUTAN`. Akibatnya kode bab 7 di website dan di salinan unduhan **tidak lagi identik** dengan notebook milik pemilik repo, walau tetap konsisten dan bisa dijalankan.
+- Jabodetabek menjalankan Preprocessing (bab 2) sebelum EDA (bab 3); halaman memakai urutan tahap seragam dan menampilkan nomor bab asli.
+- Kartu Wajo menampilkan model yang dipakai aplikasi (1D-CNN seed 43, MAE 33,64 km²), bukan ensembel lima seed di tabel evaluasi (31,70 km²); keduanya dijelaskan di halaman.
+- `.gitignore` mengecualikan `web/models/**` dari aturan `*.ipynb`/`*.png`; hasil build ikut di-commit (±4,3 MB gambar+JSON, dua salinan notebook 5–6 MB) agar halaman jalan tanpa menjalankan build.
+- Perbaikan sampingan: aturan menu tarik-turun ponsel di style.css (`.floatnav.expanded .floatnav-tabs`) mengalahkan `body.landing .floatnav-tabs { display: none }`, sehingga Home di layar ≤900px terbuka dengan menu yang menutupi hero. Selektor di landing.css dinaikkan spesifisitasnya.
+
 ---
 
 ## Prototype → DataLab Changelog
@@ -650,3 +702,52 @@ UPDATE datasets SET preview_options = ARRAY['GRAYSCALE','COLORED','COMPOSITE']
 WHERE preview_options IS NULL;
 ALTER TABLE datasets ALTER COLUMN preview_options SET NOT NULL;
 ```
+
+## D33: Akun per Pengguna, Baca Publik, Tulis Butuh Login (Supersede D29 untuk Browser)
+
+**Modul**: [api/auth.py](../api/auth.py), [web/auth.js](../web/auth.js), [scripts/manage_users.py](../scripts/manage_users.py), [database/migrations/027_users_and_dataset_owner.sql](../database/migrations/027_users_and_dataset_owner.sql), [api/routes/users.py](../api/routes/users.py) + [web/accounts.html](../web/accounts.html) (halaman Accounts, admin), [028_users_email_username.sql](../database/migrations/028_users_email_username.sql).
+
+**Manajemen akun**: admin mengelola akun di halaman Accounts (`/api/users`, admin-only): tambah, ubah nama/role, reset password, nonaktifkan. Akun tidak pernah dihapus (nama pembuat dataset tetap ada); ganti role/password atau nonaktifkan menaikkan `token_version`. Admin tidak bisa menurunkan/menonaktifkan dirinya sendiri, dan admin aktif terakhir tidak bisa hilang. Username boleh email (migrasi 028). Akun dummy untuk pengujian lokal: `scripts/seed_dummy_users.py`.
+
+**Decision**: tabel `users` (username, display_name, hash scrypt, role `admin`/`user`, `is_active`, `token_version`) dan kolom `datasets.created_by`. Akun dibuat admin lewat `scripts/manage_users.py`; tidak ada registrasi publik. Login lewat tombol di navbar (semua halaman), bukan modal yang mengunci `/app`. Hak akses:
+
+| Aksi | Tanpa login | user | admin |
+|---|---|---|---|
+| Lihat catalog, detail, preview, laporan, Live Monitoring | ya | ya | ya |
+| Unduh ZIP dataset (`GET /api/datasets/{id}/download`) | tidak | ya | ya |
+| Create Dataset, tambah/ubah lokasi, last-config, geocode | tidak | ya | ya |
+| Merge (run, build preview) | tidak | ya | ya |
+| Hapus/pause/resume/cancel/retry dataset | tidak | miliknya saja | semua |
+| Konfigurasi Live (`POST/PATCH/DELETE /api/live/*`), storage, hapus/timpa hasil merge | tidak | tidak | ya |
+
+Aturan per path ada di `required_level()` (dependency global `access_guard`); kepemilikan dataset di `require_dataset_manager()` di route. Catalog menampilkan `created_by_name` (nama tampilan, bukan username, karena endpoint-nya publik).
+
+**Why**: pengguna perlu tahu siapa pembuat dataset dan hanya pembuatnya yang boleh menghapus; satu key bersama (D29) tidak bisa membedakan orang. Melihat dibuka untuk umum karena data ini untuk dibagikan; unduhan ZIP (beban besar) dan semua penulisan tetap dibatasi. Penegakan dipindah dari middleware ke dependency sinkron supaya pembacaan baris `users` berjalan di threadpool (D30).
+
+**Konsekuensi**:
+- Cookie membawa `user_id.token_version.kedaluwarsa.HMAC`, ditandatangani `SESSION_SECRET` (fallback turunan `API_KEY`, lalu secret acak per proses). Menaikkan `token_version` (ganti password, ganti role, nonaktifkan) mencabut semua sesi akun itu.
+- `API_KEY` tetap diterima untuk klien non-browser sebagai akun layanan ber-role admin; dataset yang dibuatnya tidak punya pemilik.
+- Dataset lama (`created_by` NULL) dan dataset `LIVE_AREA` hanya bisa dikelola admin. Mode "hanya localhost bila API_KEY kosong" dihapus: baca memang publik, dan tulis butuh akun.
+- `/docs`, `/redoc`, `/openapi.json` butuh login atau API key.
+
+---
+
+## D34: Starter Kit yang Diunduh, Bukan Dijalankan di Server
+
+**Modul**: [starter_kit/](../starter_kit/) (paket `orbitkit`, notebook, [manifest.toml](../starter_kit/manifest.toml)), [scripts/build_starter_kit.py](../scripts/build_starter_kit.py), [web/starter-kit.html](../web/starter-kit.html) + [.js](../web/starter-kit.js) + [.css](../web/starter-kit.css), hasil build di `web/starter-kit/`. Isi halaman: DOCS/INTERFACE.md, "Starter Kit Page".
+
+**Decision**: kit analisis dan pemodelan banjir (EDA; time series: baseline, RF, SVR, LSTM, 1D-CNN; peta piksel: persistence, RF, ContextCNN, Temporal Transformer) diunduh pengguna dan dijalankan di komputernya sendiri pada unduhan DataLab miliknya. Kit tidak membawa data atau model terlatih; semua model dilatih dari nol. `starter_kit/manifest.toml` adalah satu-satunya sumber kebenaran komponen (file, dependensi, kebutuhan data). Halaman `/starter-kit.html` publik tanpa login, dengan dua cara unduh: ZIP penuh (file statis) dan "Download selected", yang dirakit **di browser** dari `files.json` (semua file kit sebagai teks) menjadi ZIP dengan folder puncak yang sama. Tidak ada endpoint `/api` baru.
+
+**Why**:
+- Pelatihan model (PyTorch, berjam-jam di mode full) tidak boleh membebani server DataLab, dan torch tidak dipasang di server (sama dengan D32).
+- Halaman statis mengikuti D32/D33: file di `web/` publik dan tidak menambah permukaan API. Unduhan dataset tetap butuh login (D33); kit sendiri tidak berisi data.
+- Satu manifest dipakai tiga pihak: `orbitkit` (`python -m orbitkit check` menilai komponen mana yang bisa jalan pada data pengguna), skrip build (closure dependensi, ZIP, JSON), dan halaman (tabel kebutuhan data, pemilih komponen). Daftar file tidak pernah ditulis dua kali.
+- ZIP parsial dirakit di browser (`CompressionStream('deflate-raw')`, cadangan tanpa kompresi) supaya tidak perlu endpoint dinamis atau ZIP untuk setiap kombinasi komponen. Kit hanya berisi teks (±150 KB terkompresi), jadi satu bundel JSON ±400 KB cukup. Tidak ada pustaka pihak ketiga yang perlu di-vendor.
+- Kit adalah implementasi baru yang umum, bukan salinan notebook riset, karena notebook Wajo/Jabodetabek terikat wilayah, path, dan ambang mereka. Metode dan kredit mengikuti kedua studi (CREDITS.md).
+
+**Konsekuensi**:
+- Skrip build gagal bila: file di manifest hilang; ada modul `orbitkit/*.py` atau sumber notebook yang tidak masuk komponen mana pun; dependensi tidak dikenal atau melingkar; ada path pribadi (`C:\Users\…`, `/home/<nama>/`, `BigData`); `.ipynb` tidak sinkron dengan `notebooks_src/`; atau sebuah komponen (beserta closure-nya) mengimpor modul `orbitkit` yang tidak ikut terunduh (dicek statis dengan `ast`, termasuk sel kode notebook). `--check` memvalidasi tanpa menulis.
+- Output deterministik (urutan tetap, timestamp ZIP tetap 2026-01-01, LF), jadi build ulang tanpa perubahan tidak mengubah git. `tests/test_starter_kit_build.py` gagal bila `web/starter-kit/` basi: setiap perubahan di `starter_kit/` harus diikuti `python scripts/build_starter_kit.py`.
+- `.gitignore` mengecualikan `web/starter-kit/**` (hasil build di-commit seperti `web/models/`) dan `starter_kit/notebooks/*.ipynb`; `orbitkit.toml`, `cache/`, `results/` di dalam kit diabaikan. `.dockerignore` mengecualikan `web/starter-kit/*.zip` dari aturan `*.zip` supaya ZIP penuh ikut ke image.
+- Teks kit dan halaman berbahasa Inggris saja; toggle ID di halaman hanya menerjemahkan navbar dan footer.
+- Tes kit sendiri (`starter_kit/tests/`, butuh numpy, h5py, torch, dll.) dijalankan dari folder kit dengan venv terpisah, bukan venv DataLab: `cd starter_kit && python -m pytest tests` (set `ORBITKIT_E2E=1` untuk juga mengeksekusi semua notebook).

@@ -1,0 +1,80 @@
+{
+ "build": "095a711fbb",
+ "studies": [
+  {
+   "id": "jabodetabek",
+   "title": {
+    "id": "Water on Jabodetabek",
+    "en": "Water on Jabodetabek"
+   },
+   "region": {
+    "id": "Jabodetabek (106,4–107,2° BT, 5,9–6,7° LS)",
+    "en": "Greater Jakarta (106.4–107.2° E, 5.9–6.7° S)"
+   },
+   "predicts": {
+    "id": "Peta genangan per piksel (±50 m) pada scene Sentinel-1 berikutnya",
+    "en": "Per-pixel flood map (~50 m) at the next Sentinel-1 scene"
+   },
+   "app_url": "https://water-on-jabodetabek.streamlit.app/",
+   "card": {
+    "model": "ContextCNN",
+    "model_note": {
+     "id": "CNN spasial-temporal",
+     "en": "spatio-temporal CNN"
+    },
+    "metric_label": {
+     "id": "PR-AUC genangan dinamis (uji)",
+     "en": "Dynamic-flood PR-AUC (test)"
+    },
+    "metric_value": 0.595,
+    "metric_digits": 3,
+    "metric_unit": "",
+    "metric_sub": {
+     "id": "CI 95% 0,492–0,680 · persistence 0,163",
+     "en": "95% CI 0.492–0.680 · persistence 0.163"
+    },
+    "drop_lines": [
+     "TqdmWarning"
+    ]
+   },
+   "map": "card-map.webp",
+   "shot": "card-app.webp"
+  },
+  {
+   "id": "wajo",
+   "title": {
+    "id": "Watch Wajo",
+    "en": "Watch Wajo"
+   },
+   "region": {
+    "id": "Kabupaten Wajo, Sulawesi Selatan (Danau Tempe)",
+    "en": "Wajo Regency, South Sulawesi (Lake Tempe)"
+   },
+   "predicts": {
+    "id": "Luas genangan (km²) pada observasi Sentinel-1 berikutnya",
+    "en": "Flooded area (km²) at the next Sentinel-1 observation"
+   },
+   "app_url": "https://watchwajo.streamlit.app/",
+   "card": {
+    "model": "1D-CNN",
+    "model_note": {
+     "id": "seed 43, lookback 6 observasi",
+     "en": "seed 43, lookback of 6 observations"
+    },
+    "metric_label": {
+     "id": "MAE uji model yang dipakai aplikasi",
+     "en": "Test MAE of the model the app runs"
+    },
+    "metric_value": 33.64,
+    "metric_digits": 2,
+    "metric_unit": "km²",
+    "metric_sub": {
+     "id": "R² 0,292 · galat ±47% lebih kecil daripada persistence",
+     "en": "R² 0.292 · error ~47% smaller than persistence"
+    }
+   },
+   "map": "card-map.webp",
+   "shot": "card-app.webp"
+  }
+ ]
+}

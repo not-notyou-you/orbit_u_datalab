@@ -1,0 +1,116 @@
+<!doctype html>
+<!-- web/accounts.html — Accounts page (admin only, DOCS/DECISIONS.md D33): list,
+     add, edit, reset password, disable. Everything under #accMain is rendered by
+     accounts.js, loaded by auth.js after the sign-in status is known. The API
+     (/api/users) refuses non-admins regardless of what this page shows. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Accounts · Orbit-U</title>
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#0A0E1A">
+<meta name="color-scheme" content="dark">
+
+<link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png">
+<link rel="icon" type="image/webp" href="logo.webp">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+<link rel="manifest" href="site.webmanifest">
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css?v=lp43">
+<link rel="stylesheet" href="landing.css?v=lp31">
+<link rel="stylesheet" href="accounts.css?v=4">
+</head>
+<body class="landing accounts">
+<a class="lp-skip" href="#main" data-i18n="skip">Skip to content</a>
+
+<div class="floatnav-zone">
+  <nav class="floatnav expanded" aria-label="Main">
+    <a class="floatnav-brand" href="./" aria-label="Orbit-U home">
+      <img class="brand-mark" src="logo.webp" alt="" width="32" height="32">
+      <span class="brand-text">
+        <span class="brand-name">ORBIT-U</span>
+        <span class="brand-sub">SENTINEL / MODIS / GPM</span>
+      </span>
+    </a>
+    <div class="floatnav-tabs" id="navTabs">
+      <a class="tab" href="./" data-i18n="nav.home">Home</a>
+      <a class="tab" href="app.html#create" data-i18n="nav.create" data-requires="user">Create Dataset</a>
+      <a class="tab" href="app.html#datasets" data-i18n="nav.catalog">Dataset Catalog</a>
+      <a class="tab" href="app.html#live" data-i18n="nav.live">Live Monitoring</a>
+      <a class="tab" href="models.html" data-i18n="nav.models">Models</a>
+      <a class="tab active" href="accounts.html" aria-current="page" data-requires="admin">Accounts</a>
+    </div>
+    <div class="status" role="status" aria-live="polite" title="Connecting...">
+      <span class="status-dot" id="statusDot"></span>
+      <span id="statusLabel" class="status-label-text">Connecting...</span>
+    </div>
+    <!-- Under 901px only (landing.css): the tabs open as a list from here; nav-menu.js -->
+    <button type="button" class="floatnav-menu" aria-label="Open menu" aria-expanded="false" aria-controls="navTabs">
+      <span></span><span></span><span></span>
+    </button>
+  </nav>
+</div>
+
+<main class="acc" id="main">
+  <section class="acc-gate hidden" id="accGate">
+    <span class="acc-gate-icon" id="accGateIcon"></span>
+    <h2>Administrators only</h2>
+    <p id="accGateText"></p>
+    <button type="button" class="btn btn-primary" id="accGateBtn">Sign in</button>
+  </section>
+  <section class="hidden" id="accMain">
+    <h1 class="acc-title" id="accSummary">Accounts</h1>
+    <div class="acc-toolbar">
+      <label class="acc-search" role="search">
+        <span class="acc-search-ico" id="accSearchIco" aria-hidden="true"></span>
+        <input type="search" id="accQ" placeholder="Search name or email" aria-label="Search accounts" autocomplete="off" spellcheck="false">
+      </label>
+      <button type="button" class="btn btn-primary acc-add" id="accAdd"></button>
+    </div>
+    <div class="acc-table-wrap">
+      <table class="acc-table">
+        <thead id="accHead"><tr>
+          <th aria-sort="none"><button type="button" class="acc-sort" data-sort="name">Account</button></th>
+          <th aria-sort="none"><button type="button" class="acc-sort" data-sort="role">Role</button></th>
+          <th aria-sort="none"><button type="button" class="acc-sort" data-sort="state">Status</button></th>
+          <th aria-sort="none"><button type="button" class="acc-sort" data-sort="datasets">Datasets</button></th>
+          <th aria-sort="none"><button type="button" class="acc-sort" data-sort="last">Last sign-in</button></th>
+          <th aria-sort="none"><button type="button" class="acc-sort" data-sort="created">Created</button></th>
+          <th><span class="sr-only">Actions</span></th>
+        </tr></thead>
+        <tbody id="accBody"></tbody>
+      </table>
+    </div>
+    <nav class="acc-pager" id="accPager" aria-label="Accounts pages"></nav>
+  </section>
+</main>
+
+<footer class="lp-footer">
+  <div class="lp-footer-brand">
+    <img src="logo.webp" alt="" width="28" height="28">
+    <div><strong>ORBIT-U</strong><span>The DataLab</span></div>
+  </div>
+  <nav class="lp-footer-col" aria-label="Product">
+    <p data-i18n="foot.product">Product</p>
+    <a href="app.html#create" data-i18n="nav.create">Create Dataset</a>
+    <a href="app.html#datasets" data-i18n="nav.catalog">Dataset Catalog</a>
+    <a href="app.html#live" data-i18n="nav.live">Live Monitoring</a>
+    <a href="models.html" data-i18n="nav.models">Models</a>
+  </nav>
+  <div class="lp-footer-col">
+    <p data-i18n="foot.credits">Data &amp; credits</p>
+    <span>Sentinel-1: ESA Copernicus</span>
+    <span>MODIS, GPM IMERG: NASA</span>
+    <span data-i18n="foot.code">Notebooks and apps: MIT licence, by their authors</span>
+  </div>
+  <p class="lp-footer-copy">© <span id="year">2026</span> Orbit-U · The DataLab</p>
+</footer>
+
+<script src="nav-menu.js?v=1" defer></script>
+<script src="auth.js?v=12" data-app="accounts.js?v=4"></script>
+</body>
+</html>

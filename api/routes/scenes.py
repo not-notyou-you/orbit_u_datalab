@@ -42,7 +42,7 @@ logger  = logging.getLogger(__name__)
         "Supports date range, region, orbit direction, and quality score filters."
     ),
 )
-async def list_scenes(
+def list_scenes(
     db:              DatabaseClient = Depends(get_db),
     region_id:       int | None     = Query(None,  description="Filter by region_id"),
     orbit_direction: str | None     = Query(None,  description="ASCENDING or DESCENDING"),
@@ -117,7 +117,7 @@ async def list_scenes(
     summary="Get scene detail",
     description="Retrieve full metadata for a single Sentinel-1 scene by scene_id.",
 )
-async def get_scene(
+def get_scene(
     scene_id: int,
     db: DatabaseClient = Depends(get_db),
 ) -> SceneDetail:
@@ -161,7 +161,7 @@ async def get_scene(
     summary="Pipeline status",
     description="Get per-stage ETL job execution status for a scene.",
 )
-async def get_pipeline_status(
+def get_pipeline_status(
     scene_id: int,
     db: DatabaseClient = Depends(get_db),
 ) -> PipelineStatusResponse:

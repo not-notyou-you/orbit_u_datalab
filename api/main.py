@@ -8,19 +8,23 @@ import os
 import time
 
 mimetypes.add_type("image/webp", ".webp")
+# Salinan notebook di web/models/ (halaman Models) diunduh, bukan ditampilkan sebagai teks.
+mimetypes.add_type("application/x-ipynb+json", ".ipynb")
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator
-from fastapi import FastAPI, Request, Response
+from fastapi import Depends, FastAPI, Request, Response, Security
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
+from fastapi.security import APIKeyHeader
 from fastapi.staticfiles import StaticFiles
 from etl.database_client import DatabaseClient
 # get_db di-re-export supaya `from api.main import get_db` tetap jalan; objeknya
 # sama persis dengan api.deps.get_db, jadi dependency_overrides lewat jalur mana
 # pun mengenai callable yang sama.
 from api.deps import get_db, set_db
-from api.routes import datasets, health, lineage, live, merge, pipeline, products, quality, regions, report, scenes, storage
+from api import auth
+from api.routes import datasets, health, lineage, live, merge, orbits, pipeline, products, public, quality, regions, report, scenes, storage, users
 
 logger = logging.getLogger(__name__)
 _db_client: DatabaseClient | None = None
@@ -30,6 +34,7 @@ _live_scheduler = None
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     global _db_client, _live_scheduler
+    auth.log_startup_state()
     logger.info("[API] startup: initializing DatabaseClient")
     _db_client = DatabaseClient.from_env()
     set_db(_db_client)
@@ -83,15 +88,29 @@ app = FastAPI(
     redoc_url="/redoc",
     openapi_url="/openapi.json",
     lifespan=lifespan,
+    dependencies=[
+        # Hanya dokumentasi: memunculkan tombol "Authorize" di /docs supaya
+        # Swagger bisa mengirim X-API-Key.
+        Security(APIKeyHeader(name="X-API-Key", auto_error=False)),
+        # Penegakan akses per (method, path): publik / user / admin
+        # (api/auth.py, DOCS/DECISIONS.md D33). Dependency, bukan middleware,
+        # supaya pembacaan baris users berjalan di threadpool (D30).
+        Depends(auth.access_guard),
+    ],
 )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+# Urutan middleware: yang didaftarkan TERAKHIR menjadi lapisan TERLUAR.
+# require_auth paling dalam, lalu log_requests, security_headers, dan CORS
+# paling luar -- sehingga penolakan 401/403 tetap tercatat di log, tetap
+# membawa security header, dan tetap membawa header CORS bila origin diizinkan.
+@app.middleware("http")
+async def require_auth(request: Request, call_next) -> Response:
+    # /docs, /redoc, /openapi.json bukan APIRoute sehingga tidak melewati
+    # access_guard; route /api/* ditegakkan oleh access_guard.
+    denied = auth.docs_guard(request)
+    if denied is not None:
+        return denied
+    return await call_next(request)
 
 
 @app.middleware("http")
@@ -101,6 +120,45 @@ async def log_requests(request: Request, call_next) -> Response:
     elapsed_ms = int((time.perf_counter() - start) * 1000)
     logger.info("%s %s -> %d (%dms)", request.method, request.url.path, response.status_code, elapsed_ms)
     return response
+
+
+# Baseline security headers for every response (UI and API). No CSP: the app
+# page pulls map tiles and fonts from several origins, and a wrong CSP would
+# silently break it; these four are safe everywhere.
+_SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "SAMEORIGIN",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+}
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next) -> Response:
+    response: Response = await call_next(request)
+    for k, v in _SECURITY_HEADERS.items():
+        response.headers.setdefault(k, v)
+    # Vendored libraries and images under web/vendor and web/assets change only
+    # with a new filename/query, so browsers may keep them for a week.
+    if request.url.path.startswith(("/vendor/", "/assets/")):
+        response.headers.setdefault("Cache-Control", "public, max-age=604800")
+    return response
+
+
+# CORS: UI dilayani dari origin yang sama dengan API, jadi bawaannya tidak ada
+# origin lain yang diizinkan. Dulu `allow_origins=["*"]` + allow_credentials,
+# artinya situs mana pun boleh memanggil API ini dari browser pengunjung.
+# Isi CORS_ORIGINS (dipisah koma, mis. "https://dashboard.contoh.ac.id") hanya
+# bila memang ada front-end lain di origin berbeda.
+_cors_origins = [o.strip() for o in os.getenv("CORS_ORIGINS", "").split(",") if o.strip()]
+if _cors_origins:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=_cors_origins,
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+        allow_headers=["Content-Type", "Authorization", "X-API-Key", auth.CSRF_HEADER],
+    )
 
 
 @app.exception_handler(RequestValidationError)
@@ -136,6 +194,8 @@ async def api_info() -> dict:
     return {"message": app.title, "docs": app.docs_url, "version": app.version}
 
 
+app.include_router(auth.router, prefix="/api/auth", tags=["Auth"])
+app.include_router(public.router, prefix="/api/public", tags=["Public"])
 app.include_router(health.router, prefix="/api", tags=["Health"])
 app.include_router(scenes.router, prefix="/api/scenes", tags=["Scenes"])
 app.include_router(products.router, prefix="/api/products", tags=["Products"])
@@ -151,6 +211,8 @@ app.include_router(report.router, prefix="/api/datasets", tags=["Report"])
 app.include_router(live.router, prefix="/api/live", tags=["Live"])
 app.include_router(regions.router, prefix="/api/regions", tags=["Regions"])
 app.include_router(merge.router, prefix="/api/merge", tags=["Merge"])
+app.include_router(orbits.router, prefix="/api/orbits", tags=["Orbits"])
+app.include_router(users.router, prefix="/api/users", tags=["Users"])
 # "/" milik landing page (web/index.html); aplikasi kerjanya ada di "/app".
 @app.get("/app", include_in_schema=False)
 async def web_app() -> FileResponse:

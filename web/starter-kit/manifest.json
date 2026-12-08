@@ -1,0 +1,523 @@
+{
+ "name": "Orbit-U Starter Kit",
+ "version": "1.0.0",
+ "content_sha256": "7878e625a41f917898fb706894ff0bebd706f0168ecabd2ae12e0fe09920b4f8",
+ "top_folder": "orbitu-starter-kit",
+ "patch_min_px": 16,
+ "full_zip": {
+  "file": "orbitu-starter-kit.zip",
+  "bytes": 149188,
+  "sha256": "1697dd2e1eced691bbba76329fd57d37d3ef5c80fa0a5ca312569814d7240ea9",
+  "files": 59
+ },
+ "files_bundle": "files.json",
+ "file_bytes": {
+  "CREDITS.md": 2140,
+  "LICENSE": 1072,
+  "README.md": 8909,
+  "manifest.toml": 7463,
+  "notebooks/00_check_data.ipynb": 6382,
+  "notebooks/01_eda.ipynb": 10551,
+  "notebooks/px_02_prepare.ipynb": 5877,
+  "notebooks/px_10_persistence.ipynb": 1895,
+  "notebooks/px_11_random_forest.ipynb": 3482,
+  "notebooks/px_20_contextcnn.ipynb": 2857,
+  "notebooks/px_21_transformer.ipynb": 2877,
+  "notebooks/px_90_evaluate.ipynb": 7118,
+  "notebooks/px_99_export.ipynb": 1974,
+  "notebooks/ts_02_prepare.ipynb": 5637,
+  "notebooks/ts_10_baselines.ipynb": 2051,
+  "notebooks/ts_11_random_forest.ipynb": 3325,
+  "notebooks/ts_12_svr.ipynb": 2708,
+  "notebooks/ts_20_lstm.ipynb": 3539,
+  "notebooks/ts_21_cnn1d.ipynb": 3600,
+  "notebooks/ts_90_evaluate.ipynb": 7074,
+  "notebooks/ts_99_export.ipynb": 1909,
+  "orbitkit.example.toml": 3484,
+  "orbitkit/__init__.py": 1946,
+  "orbitkit/__main__.py": 8240,
+  "orbitkit/config.py": 8846,
+  "orbitkit/dl.py": 2407,
+  "orbitkit/eda.py": 38069,
+  "orbitkit/export.py": 4948,
+  "orbitkit/grid.py": 7350,
+  "orbitkit/labels.py": 6690,
+  "orbitkit/landmask.py": 5699,
+  "orbitkit/metrics.py": 3605,
+  "orbitkit/nb.py": 15680,
+  "orbitkit/plotting.py": 4156,
+  "orbitkit/profile.py": 16537,
+  "orbitkit/px/__init__.py": 6861,
+  "orbitkit/px/baselines.py": 345,
+  "orbitkit/px/data.py": 13925,
+  "orbitkit/px/deep.py": 9510,
+  "orbitkit/px/evaluate.py": 20343,
+  "orbitkit/px/tabular.py": 3685,
+  "orbitkit/reader.py": 12039,
+  "orbitkit/rules.py": 7031,
+  "orbitkit/runtime.py": 4444,
+  "orbitkit/scan.py": 9660,
+  "orbitkit/split.py": 2206,
+  "orbitkit/stack.py": 6725,
+  "orbitkit/stats.py": 6252,
+  "orbitkit/tracks.py": 3862,
+  "orbitkit/ts/__init__.py": 5884,
+  "orbitkit/ts/baselines.py": 1828,
+  "orbitkit/ts/conventional.py": 4288,
+  "orbitkit/ts/data.py": 24397,
+  "orbitkit/ts/deep.py": 8632,
+  "orbitkit/ts/evaluate.py": 15460,
+  "requirements/core.txt": 207,
+  "requirements/dl.txt": 147,
+  "requirements/eda.txt": 94,
+  "requirements/tabular.txt": 118
+ },
+ "components": [
+  {
+   "id": "core",
+   "title": "Kit core",
+   "summary": "Data scanner and reader for every DataLab output, data profile, configuration, grid, labels, land mask, splits, metrics, statistical tests, plotting and cache. Always included.",
+   "task": "core",
+   "kind": "core",
+   "depends": [],
+   "closure": [
+    "core"
+   ],
+   "files": [
+    "README.md",
+    "LICENSE",
+    "CREDITS.md",
+    "manifest.toml",
+    "orbitkit.example.toml",
+    "orbitkit/__init__.py",
+    "orbitkit/__main__.py",
+    "orbitkit/scan.py",
+    "orbitkit/reader.py",
+    "orbitkit/tracks.py",
+    "orbitkit/profile.py",
+    "orbitkit/rules.py",
+    "orbitkit/config.py",
+    "orbitkit/grid.py",
+    "orbitkit/stack.py",
+    "orbitkit/labels.py",
+    "orbitkit/landmask.py",
+    "orbitkit/split.py",
+    "orbitkit/metrics.py",
+    "orbitkit/stats.py",
+    "orbitkit/plotting.py",
+    "orbitkit/runtime.py",
+    "orbitkit/export.py",
+    "orbitkit/nb.py",
+    "notebooks/00_check_data.ipynb",
+    "requirements/core.txt"
+   ],
+   "requirements": [
+    "requirements/core.txt"
+   ],
+   "needs": {},
+   "gpu": "no",
+   "notebooks": [
+    "00_check_data"
+   ],
+   "bytes": 165573,
+   "closure_bytes": 165573
+  },
+  {
+   "id": "infra-tabular",
+   "title": "Machine-learning base",
+   "summary": "scikit-learn, used by every modelling task.",
+   "task": "infra",
+   "kind": "infra",
+   "depends": [
+    "core"
+   ],
+   "closure": [
+    "core",
+    "infra-tabular"
+   ],
+   "files": [
+    "requirements/tabular.txt"
+   ],
+   "requirements": [
+    "requirements/tabular.txt"
+   ],
+   "needs": {
+    "modules": [
+     "sklearn"
+    ]
+   },
+   "gpu": "no",
+   "notebooks": [],
+   "bytes": 118,
+   "closure_bytes": 165691
+  },
+  {
+   "id": "infra-dl",
+   "title": "Deep-learning base",
+   "summary": "PyTorch, device selection, seeding, training loop with early stopping and checkpoints. Pulled in by every neural model.",
+   "task": "infra",
+   "kind": "infra",
+   "depends": [
+    "core"
+   ],
+   "closure": [
+    "core",
+    "infra-dl"
+   ],
+   "files": [
+    "orbitkit/dl.py",
+    "requirements/dl.txt"
+   ],
+   "requirements": [
+    "requirements/dl.txt"
+   ],
+   "needs": {
+    "modules": [
+     "torch"
+    ]
+   },
+   "gpu": "optional",
+   "notebooks": [],
+   "bytes": 2554,
+   "closure_bytes": 168127
+  },
+  {
+   "id": "eda",
+   "title": "Exploratory data analysis",
+   "summary": "Inventory, coverage, tracks, flooded-area time series, rain, seasonality, stationarity, autocorrelation, frequency maps, change detection and a case-study area.",
+   "task": "eda",
+   "kind": "stage",
+   "depends": [
+    "core"
+   ],
+   "closure": [
+    "core",
+    "eda"
+   ],
+   "files": [
+    "orbitkit/eda.py",
+    "notebooks/01_eda.ipynb",
+    "requirements/eda.txt"
+   ],
+   "requirements": [
+    "requirements/eda.txt"
+   ],
+   "needs": {
+    "label_any": [
+     "s1_vv",
+     "s1_vh",
+     "modis_flood"
+    ],
+    "min_obs": 2
+   },
+   "gpu": "no",
+   "notebooks": [
+    "01_eda"
+   ],
+   "bytes": 48714,
+   "closure_bytes": 214287
+  },
+  {
+   "id": "timeseries",
+   "title": "Time-series task",
+   "summary": "Predict the total flooded area at the next Sentinel-1 (or MODIS) observation. Preparation (quality control, per-track threshold calibration, AOI vs block targets, features), baselines (persistence, same-track persistence, monthly climatology), evaluation and export.",
+   "task": "timeseries",
+   "kind": "task",
+   "depends": [
+    "core",
+    "infra-tabular"
+   ],
+   "closure": [
+    "core",
+    "infra-tabular",
+    "timeseries"
+   ],
+   "files": [
+    "orbitkit/ts/__init__.py",
+    "orbitkit/ts/data.py",
+    "orbitkit/ts/baselines.py",
+    "orbitkit/ts/evaluate.py",
+    "notebooks/ts_02_prepare.ipynb",
+    "notebooks/ts_10_baselines.ipynb",
+    "notebooks/ts_90_evaluate.ipynb",
+    "notebooks/ts_99_export.ipynb"
+   ],
+   "requirements": [],
+   "needs": {
+    "label_any": [
+     "s1_vv",
+     "s1_vh",
+     "modis_flood"
+    ],
+    "min_obs": 30
+   },
+   "gpu": "no",
+   "notebooks": [
+    "ts_02_prepare",
+    "ts_10_baselines",
+    "ts_90_evaluate",
+    "ts_99_export"
+   ],
+   "bytes": 64240,
+   "closure_bytes": 229931
+  },
+  {
+   "id": "ts-rf",
+   "title": "Random Forest (time series)",
+   "summary": "Random Forest regressor on lagged features, tuned with chronological cross-validation.",
+   "task": "timeseries",
+   "kind": "model",
+   "depends": [
+    "timeseries"
+   ],
+   "closure": [
+    "core",
+    "infra-tabular",
+    "timeseries",
+    "ts-rf"
+   ],
+   "files": [
+    "orbitkit/ts/conventional.py",
+    "notebooks/ts_11_random_forest.ipynb"
+   ],
+   "requirements": [],
+   "needs": {},
+   "gpu": "no",
+   "notebooks": [
+    "ts_11_random_forest"
+   ],
+   "bytes": 7613,
+   "closure_bytes": 237544
+  },
+  {
+   "id": "ts-svr",
+   "title": "Support Vector Regression (time series)",
+   "summary": "RBF-kernel SVR on the same lagged features, standardised target.",
+   "task": "timeseries",
+   "kind": "model",
+   "depends": [
+    "timeseries"
+   ],
+   "closure": [
+    "core",
+    "infra-tabular",
+    "timeseries",
+    "ts-svr"
+   ],
+   "files": [
+    "orbitkit/ts/conventional.py",
+    "notebooks/ts_12_svr.ipynb"
+   ],
+   "requirements": [],
+   "needs": {},
+   "gpu": "no",
+   "notebooks": [
+    "ts_12_svr"
+   ],
+   "bytes": 6996,
+   "closure_bytes": 236927
+  },
+  {
+   "id": "ts-lstm",
+   "title": "LSTM (time series)",
+   "summary": "LSTM over the observation sequence plus target-date features, multi-seed ensemble.",
+   "task": "timeseries",
+   "kind": "model",
+   "depends": [
+    "timeseries",
+    "infra-dl"
+   ],
+   "closure": [
+    "core",
+    "infra-tabular",
+    "timeseries",
+    "infra-dl",
+    "ts-lstm"
+   ],
+   "files": [
+    "orbitkit/ts/deep.py",
+    "notebooks/ts_20_lstm.ipynb"
+   ],
+   "requirements": [],
+   "needs": {
+    "min_obs": 40
+   },
+   "gpu": "optional",
+   "notebooks": [
+    "ts_20_lstm"
+   ],
+   "bytes": 12171,
+   "closure_bytes": 244656
+  },
+  {
+   "id": "ts-cnn1d",
+   "title": "1D-CNN (time series)",
+   "summary": "Causal dilated 1D convolution over the observation sequence, multi-seed ensemble.",
+   "task": "timeseries",
+   "kind": "model",
+   "depends": [
+    "timeseries",
+    "infra-dl"
+   ],
+   "closure": [
+    "core",
+    "infra-tabular",
+    "timeseries",
+    "infra-dl",
+    "ts-cnn1d"
+   ],
+   "files": [
+    "orbitkit/ts/deep.py",
+    "notebooks/ts_21_cnn1d.ipynb"
+   ],
+   "requirements": [],
+   "needs": {
+    "min_obs": 40
+   },
+   "gpu": "optional",
+   "notebooks": [
+    "ts_21_cnn1d"
+   ],
+   "bytes": 12232,
+   "closure_bytes": 244717
+  },
+  {
+   "id": "pixelmap",
+   "title": "Pixel-map task",
+   "summary": "Predict which pixels are flooded in the next scene. Preparation (feature cubes, normalisation, sequences), the persistence baseline, evaluation (PR-AUC on dynamic pixels, new-flood recall, block bootstrap, fit diagnosis) and export.",
+   "task": "pixelmap",
+   "kind": "task",
+   "depends": [
+    "core",
+    "infra-tabular"
+   ],
+   "closure": [
+    "core",
+    "infra-tabular",
+    "pixelmap"
+   ],
+   "files": [
+    "orbitkit/px/__init__.py",
+    "orbitkit/px/data.py",
+    "orbitkit/px/baselines.py",
+    "orbitkit/px/evaluate.py",
+    "notebooks/px_02_prepare.ipynb",
+    "notebooks/px_10_persistence.ipynb",
+    "notebooks/px_90_evaluate.ipynb",
+    "notebooks/px_99_export.ipynb"
+   ],
+   "requirements": [],
+   "needs": {
+    "label_any": [
+     "s1_vv",
+     "s1_vh",
+     "modis_flood"
+    ],
+    "min_obs": 8
+   },
+   "gpu": "no",
+   "notebooks": [
+    "px_02_prepare",
+    "px_10_persistence",
+    "px_90_evaluate",
+    "px_99_export"
+   ],
+   "bytes": 58338,
+   "closure_bytes": 224029
+  },
+  {
+   "id": "px-rf",
+   "title": "Random Forest (pixel map)",
+   "summary": "Per-pixel Random Forest classifier, scenes as cross-validation groups.",
+   "task": "pixelmap",
+   "kind": "model",
+   "depends": [
+    "pixelmap"
+   ],
+   "closure": [
+    "core",
+    "infra-tabular",
+    "pixelmap",
+    "px-rf"
+   ],
+   "files": [
+    "orbitkit/px/tabular.py",
+    "notebooks/px_11_random_forest.ipynb"
+   ],
+   "requirements": [],
+   "needs": {},
+   "gpu": "no",
+   "notebooks": [
+    "px_11_random_forest"
+   ],
+   "bytes": 7167,
+   "closure_bytes": 231196
+  },
+  {
+   "id": "px-contextcnn",
+   "title": "ContextCNN (pixel map)",
+   "summary": "Dilated residual CNN over a stack of past frames; wide spatial context without downsampling.",
+   "task": "pixelmap",
+   "kind": "model",
+   "depends": [
+    "pixelmap",
+    "infra-dl"
+   ],
+   "closure": [
+    "core",
+    "infra-tabular",
+    "pixelmap",
+    "infra-dl",
+    "px-contextcnn"
+   ],
+   "files": [
+    "orbitkit/px/deep.py",
+    "notebooks/px_20_contextcnn.ipynb"
+   ],
+   "requirements": [],
+   "needs": {
+    "min_obs": 10,
+    "min_grid_px": "patch"
+   },
+   "gpu": "recommended",
+   "notebooks": [
+    "px_20_contextcnn"
+   ],
+   "bytes": 12367,
+   "closure_bytes": 238950
+  },
+  {
+   "id": "px-transformer",
+   "title": "Temporal Transformer (pixel map)",
+   "summary": "Per-pixel self-attention over past frames with a learned summary token.",
+   "task": "pixelmap",
+   "kind": "model",
+   "depends": [
+    "pixelmap",
+    "infra-dl"
+   ],
+   "closure": [
+    "core",
+    "infra-tabular",
+    "pixelmap",
+    "infra-dl",
+    "px-transformer"
+   ],
+   "files": [
+    "orbitkit/px/deep.py",
+    "notebooks/px_21_transformer.ipynb"
+   ],
+   "requirements": [],
+   "needs": {
+    "min_obs": 10,
+    "min_grid_px": "patch"
+   },
+   "gpu": "recommended",
+   "notebooks": [
+    "px_21_transformer"
+   ],
+   "bytes": 12387,
+   "closure_bytes": 238970
+  }
+ ]
+}

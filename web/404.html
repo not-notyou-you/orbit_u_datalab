@@ -1,0 +1,50 @@
+<!doctype html>
+<!-- web/404.html — served by StaticFiles(html=True) for any unknown non-API path. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lost in orbit · Orbit-U</title>
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#0A0E1A">
+<link rel="icon" type="image/png" sizes="32x32" href="/assets/favicon-32.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;700&family=IBM+Plex+Sans:wght@400;600&display=swap" rel="stylesheet">
+<style>
+  :root { --ink:#0A0E1A; --text:#E7ECF5; --dim:#A3B1C9; --cyan:#00F0FF; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    display: grid; place-items: center; padding: 24px 16px; text-align: center;
+    background: radial-gradient(800px 500px at 50% 30%, rgba(0,240,255,0.10), transparent 65%), var(--ink);
+    color: var(--text); font-family: 'IBM Plex Sans', system-ui, sans-serif;
+  }
+  .orbit { position: relative; width: 160px; height: 160px; margin: 0 auto 36px; }
+  .planet { position: absolute; inset: 40px; border-radius: 50%;
+    background: radial-gradient(circle at 35% 30%, #1d3a5c, #08101f 70%);
+    box-shadow: 0 0 40px rgba(0,240,255,0.25); }
+  .ring { position: absolute; inset: 0; border-radius: 50%; border: 1px dashed rgba(0,240,255,0.4);
+    animation: spin 8s linear infinite; }
+  .ring::after { content: ''; position: absolute; top: -5px; left: calc(50% - 5px); width: 10px; height: 10px;
+    border-radius: 50%; background: var(--cyan); box-shadow: 0 0 12px var(--cyan); }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .ring { animation: none; } }
+  p.code { margin: 0 0 10px; font: 700 13px/1 'IBM Plex Mono', monospace; letter-spacing: .2em; color: var(--cyan); }
+  h1 { margin: 0 0 12px; font: 700 clamp(26px, 5vw, 40px)/1.15 'IBM Plex Mono', monospace; }
+  p.msg { margin: 0 auto 30px; max-width: 440px; color: var(--dim); line-height: 1.6; }
+  a { display: inline-block; padding: 12px 22px; border-radius: 10px; background: var(--cyan); color: var(--ink);
+    font-weight: 600; text-decoration: none; }
+  a:focus-visible { outline: 2px solid var(--text); outline-offset: 3px; }
+</style>
+</head>
+<body>
+<main>
+  <div class="orbit" aria-hidden="true"><div class="planet"></div><div class="ring"></div></div>
+  <p class="code">404</p>
+  <h1>Lost in orbit</h1>
+  <p class="msg">The page you are looking for is not on this ground track. Halaman yang Anda cari tidak ditemukan.</p>
+  <a href="/">Back to Orbit-U</a>
+</main>
+</body>
+</html>

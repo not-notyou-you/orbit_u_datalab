@@ -1,0 +1,636 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Progress Penelitian Banjir Jabodetabek</title>
+<meta name="description" content="Laporan progress penelitian: data satelit Sentinel-1, MODIS, dan GPM IMERG serta model ConvLSTM untuk memprediksi genangan di Jabodetabek.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+
+<div class="progress"><span></span></div>
+<nav class="dots" aria-label="Navigasi slide"></nav>
+<div class="hud">
+  <span id="counter">01 / 18</span>
+  <button id="prev" title="Sebelumnya (←)">&#8593;</button>
+  <button id="next" title="Berikutnya (→)">&#8595;</button>
+  <button id="fs" title="Layar penuh (F)">&#9974;</button>
+</div>
+
+<!-- 01 COVER -->
+<section class="slide cover" id="s-cover" data-title="Judul">
+  <div class="wrap">
+    <div class="kicker reveal">Laporan Progress Penelitian · Oktober 2026</div>
+    <h1 class="reveal">A <em>Sentinel-1–MODIS–GPM IMERG</em> multi-source dataset for flood monitoring and prediction in Jabodetabek, Indonesia</h1>
+    <p class="sub reveal">Kami mengumpulkan data dari tiga satelit, lalu melatih model untuk memperkirakan area mana yang akan tergenang pada pengamatan satelit berikutnya.</p>
+    <div class="meta reveal">
+      <span class="pill"><i style="background:#45c26a"></i>Pengumpulan data selesai</span>
+      <span class="pill"><i style="background:#45c26a"></i>Model ConvLSTM selesai</span>
+      <span class="pill"><i style="background:#f2b544"></i>Model kedua belum ditentukan</span>
+    </div>
+  </div>
+  <div class="hint">TEKAN → ATAU SCROLL UNTUK LANJUT · F = LAYAR PENUH</div>
+</section>
+
+<!-- 02 LATAR BELAKANG -->
+<section class="slide" id="s-latar" data-title="Latar belakang">
+  <div class="wrap">
+    <div class="kicker">01 · Latar belakang</div>
+    <h2>Mengapa penelitian ini dilakukan?</h2>
+    <p class="lead">Jabodetabek sering dilanda banjir yang dipicu hujan ekstrem, perubahan lahan, dan penurunan tanah (Kamasela et al., 2022; Ward et al., 2011). Memantau banjir dari satelit tidak mudah karena tiga hal berikut.</p>
+    <p style="font-size:.78em;opacity:.75;margin-top:-.4em">Kamasela, D. F., Boontanon, S. K., &amp; Saizen, I. (2022). Flood-prone map projection and its relationship analysis with city growing map using geographical information system approach: A case study of flood and urban expansion of Jabodetabek, Indonesia. <i>Engineering Access, 8</i>(1), 96–100. https://doi.org/10.14456/mijet.2022.13<br>Ward, P. J., Marfai, M. A., Yulianto, F., Hizbaron, D. R., &amp; Aerts, J. C. J. H. (2011). Coastal inundation and damage exposure estimation: A case study for Jakarta. <i>Natural Hazards, 56</i>(3), 899–916. https://doi.org/10.1007/s11069-010-9599-1</p>
+    <div class="grid g3">
+      <div class="card reveal">
+        <h3>☁️ Tertutup awan</h3>
+        <p class="muted">Saat musim hujan, 75–100% wilayah sering tertutup awan. Satelit kamera biasa (seperti MODIS) tidak bisa melihat tanah justru saat banjir terjadi.</p>
+      </div>
+      <div class="card reveal">
+        <h3>📡 Radar tembus awan, tapi jarang lewat</h3>
+        <p class="muted">Satelit radar Sentinel-1 bisa melihat menembus awan, siang maupun malam. Namun satelit ini hanya lewat setiap 4–12 hari, dari dua arah yang bergantian.</p>
+      </div>
+      <div class="card reveal">
+        <h3>🧩 Data tersebar di 3 sumber</h3>
+        <p class="muted">Data radar (ESA), citra optik (NASA), dan curah hujan (NASA) berbeda format, ukuran piksel, dan waktu. Menggabungkannya secara manual lama dan mudah salah.</p>
+      </div>
+    </div>
+    <div class="grid g2" style="margin-top:20px">
+      <div class="card reveal" style="border-left:5px solid var(--primary)">
+        <h3>Tujuan 1: Membuat dataset</h3>
+        <p class="muted" style="margin:0">Menggabungkan ketiga sumber data ke <b>satu peta yang sama dengan ukuran piksel ±10 m</b>, lengkap dengan catatan asal setiap data.</p>
+      </div>
+      <div class="card reveal" style="border-left:5px solid var(--accent)">
+        <h3>Tujuan 2: Membuat model prediksi</h3>
+        <p class="muted" style="margin:0">Membandingkan model deep learning dengan model biasa untuk <b>memperkirakan peta genangan pada pengamatan Sentinel-1 berikutnya</b>.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 03 ALUR PENELITIAN -->
+<section class="slide" id="s-alur" data-title="Alur penelitian">
+  <div class="wrap">
+    <div class="kicker">02 · Alur penelitian</div>
+    <h2>Alur penelitian dan posisi saat ini</h2>
+    <p class="lead">Penelitian terdiri dari tujuh tahap. Lima tahap sudah selesai, dan sekarang kami berada di tahap model kedua.</p>
+    <div class="flow reveal">
+      <div class="node done"><div class="n">01</div><h4>Membangun aplikasi</h4><p>TheDataLab: aplikasi untuk mengunduh, mengolah, dan menggabungkan data secara otomatis</p><span class="status done">Selesai</span></div>
+      <div class="arrow"></div>
+      <div class="node done"><div class="n">02</div><h4>Mengumpulkan data</h4><p>137 tanggal pengamatan, 2023–2026</p><span class="status done">Selesai</span></div>
+      <div class="arrow"></div>
+      <div class="node done"><div class="n">03</div><h4>Menyiapkan data</h4><p>Membuat label air, cek kualitas, membagi data, membuat 18 fitur</p><span class="status done">Selesai</span></div>
+      <div class="arrow"></div>
+      <div class="node done"><div class="n">04</div><h4>Model pembanding</h4><p>3 model sederhana + LightGBM</p><span class="status done">Selesai</span></div>
+      <div class="arrow"></div>
+      <div class="node done"><div class="n">05</div><h4>Model DL pertama</h4><p>ConvLSTM, dilatih 3 kali dan diuji statistik</p><span class="status done">Selesai</span></div>
+      <div class="arrow"></div>
+      <div class="node prog"><div class="n">06</div><h4>Model DL kedua</h4><p>Model pengganti U-Net, masih dipilih</p><span class="status prog">Berjalan</span></div>
+      <div class="arrow"></div>
+      <div class="node off"><div class="n">07</div><h4>Publikasi</h4><p>Artikel Data in Brief dan artikel penelitian</p><span class="status off">Berikutnya</span></div>
+    </div>
+    <div class="legend-row">
+      <span><i style="background:var(--done)"></i>Selesai</span>
+      <span><i style="background:var(--prog)"></i>Sedang dikerjakan</span>
+      <span><i style="background:var(--off)"></i>Belum dimulai</span>
+    </div>
+    <div class="grid g4" style="margin-top:28px">
+      <div class="stat reveal"><b>137</b><span>tanggal pengamatan</span></div>
+      <div class="stat reveal"><b>3,5 thn</b><span>Jan 2023 – Jun 2026</span></div>
+      <div class="stat reveal"><b>18</b><span>fitur per piksel</span></div>
+      <div class="stat reveal"><b>5</b><span>model sudah diuji</span></div>
+    </div>
+    <p class="note">DL = deep learning. U-Net sempat dibuat dan diuji, tetapi tidak dipakai karena beberapa pertimbangan. Posisinya akan diisi model DL kedua.</p>
+  </div>
+</section>
+
+<!-- 04 PLATFORM -->
+<section class="slide" id="s-platform" data-title="Aplikasi TheDataLab">
+  <div class="wrap">
+    <div class="kicker">03 · Pengumpulan data · Aplikasi</div>
+    <h2>TheDataLab: aplikasi pengumpul data</h2>
+    <p class="lead">Kami membangun aplikasi sendiri untuk mengumpulkan data. Pengguna cukup memilih wilayah, tanggal, dan sumber data. Sisanya dikerjakan otomatis.</p>
+    <div class="arch reveal">
+      <div class="col">
+        <div class="box"><b>ESA Copernicus</b><small>Citra radar Sentinel-1</small></div>
+        <div class="box"><b>NASA LAADS DAAC</b><small>Peta banjir dan citra optik MODIS</small></div>
+        <div class="box"><b>NASA GES DISC</b><small>Curah hujan harian GPM IMERG</small></div>
+        <div class="box"><b>OpenStreetMap</b><small>Batas daratan dan laut</small></div>
+      </div>
+      <div class="arrow"></div>
+      <div class="box core">
+        <b style="font-size:17px">Proses di TheDataLab</b>
+        <small>Python · FastAPI · PostgreSQL/PostGIS/TimescaleDB</small>
+        <ol>
+          <li>Mencari dan mengunduh data (bisa dilanjutkan jika terputus)</li>
+          <li>Membersihkan dan mengoreksi data tiap sumber</li>
+          <li>Mencocokkan tanggal, tanpa memakai data dari hari setelahnya</li>
+          <li>Menyamakan semua data ke satu peta</li>
+          <li>Mencatat asal setiap file di database</li>
+        </ol>
+      </div>
+      <div class="arrow"></div>
+      <div class="col">
+        <div class="box"><b>1 file HDF5 per tanggal</b><small>berisi 11 lapisan data</small></div>
+        <div class="box"><b>File JSON pendamping</b><small>catatan asal dan tanggal setiap lapisan</small></div>
+        <div class="box"><b>Peta jarak ke pantai</b><small>satu file GeoTIFF</small></div>
+        <div class="box"><b>Tampilan web + API</b><small>membuat dataset, melihat katalog, memantau proses</small></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 05 SCREENSHOT APLIKASI -->
+<section class="slide" id="s-app" data-title="Tampilan aplikasi">
+  <div class="wrap">
+    <div class="kicker">03 · Pengumpulan data · Tampilan</div>
+    <h2>Tampilan aplikasi</h2>
+    <p class="lead">Dari tampilan web, pengguna memilih wilayah, tanggal, satelit, dan cara penggabungan data. Klik gambar untuk memperbesar.</p>
+    <div class="grid g3">
+      <figure class="reveal">
+        <div class="shot"><div class="bar"><i></i><i></i><i></i><span>localhost:8000/</span></div><img src="assets/app/landing.png" alt="Halaman utama TheDataLab"></div>
+        <figcaption><b>Halaman utama.</b> Data dari tiga satelit digabung menjadi satu file per tanggal, siap dipakai untuk model.</figcaption>
+      </figure>
+      <figure class="reveal">
+        <div class="shot"><div class="bar"><i></i><i></i><i></i><span>localhost:8000/app#create</span></div><img src="assets/app/app_create.png" alt="Form pembuatan dataset"></div>
+        <figcaption><b>Membuat dataset.</b> Pilih wilayah di peta, lalu atur tanggal, satelit, dan cara penggabungan dalam 4 langkah.</figcaption>
+      </figure>
+      <figure class="reveal">
+        <div class="shot"><div class="bar"><i></i><i></i><i></i><span>localhost:8000/docs</span></div><img src="assets/app/api_docs.png" alt="Dokumentasi API"></div>
+        <figcaption><b>API.</b> Semua fungsi juga bisa dipanggil dari program lain lewat API.</figcaption>
+      </figure>
+    </div>
+    <div class="grid g4" style="margin-top:22px">
+      <div class="card tight reveal"><h3>⟳ Bisa dilanjutkan</h3><p class="small muted" style="margin:0">Jika proses terputus, aplikasi melanjutkan dari titik terakhir tanpa mengulang dari awal.</p></div>
+      <div class="card tight reveal"><h3>🔗 Asal data tercatat</h3><p class="small muted" style="margin:0">Setiap file dicatat berasal dari file mana, sehingga bisa ditelusuri.</p></div>
+      <div class="card tight reveal"><h3>★ Nilai kualitas</h3><p class="small muted" style="margin:0">Setiap citra radar diberi nilai kualitas 0–100.</p></div>
+      <div class="card tight reveal"><h3>✓ Cek kelengkapan</h3><p class="small muted" style="margin:0">Aplikasi memeriksa apakah ada tanggal yang datanya tidak lengkap.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- 06 PIPELINE PER SENSOR -->
+<section class="slide" id="s-pipeline" data-title="Pengolahan tiap sumber">
+  <div class="wrap">
+    <div class="kicker">03 · Pengumpulan data · Pengolahan</div>
+    <h2>Cara mengolah tiap sumber data</h2>
+    <p class="lead">Ada tiga sumber data. Masing-masing dirapikan dulu, lalu ditumpuk menjadi satu peta yang sama (8800 × 8800 piksel).</p>
+    <div class="grid g3">
+      <div class="s1 reveal">
+        <div class="src-head"><small>Radar · bisa tembus awan · tiap 4–12 hari</small><b>Sentinel-1</b></div>
+        <div class="vflow">
+          <div class="step"><b>1. Pilih citra</b><span>pakai hanya citra yang benar-benar meliput wilayah</span></div><div class="down"></div>
+          <div class="step"><b>2. Ubah ke nilai pantulan</b><span>angka mentah satelit diubah jadi nilai yang bisa dibandingkan</span></div><div class="down"></div>
+          <div class="step"><b>3. Tempatkan di peta</b><span>citra dipasang ke koordinat dan dipotong sesuai wilayah</span></div><div class="down"></div>
+          <div class="step"><b>4. Haluskan bintik</b><span>bintik-bintik acak pada citra radar dikurangi</span></div>
+        </div>
+        <p class="note"><b>Hasil:</b> peta pantulan radar (VV, VH) — air terlihat gelap.</p>
+      </div>
+      <div class="modis reveal">
+        <div class="src-head"><small>Foto satelit · terhalang awan · harian</small><b>MODIS</b></div>
+        <div class="vflow">
+          <div class="step"><b>1. Ambil peta banjir</b><span>peta banjir siap pakai dari NASA</span></div><div class="down"></div>
+          <div class="step"><b>2. Buang awan</b><span>bagian yang tertutup awan atau bayangannya dihapus</span></div><div class="down"></div>
+          <div class="step"><b>3. Hitung indeks</b><span>NDVI (seberapa hijau) dan NDWI (seberapa basah)</span></div><div class="down"></div>
+          <div class="step"><b>4. Isi yang kosong</b><span>pakai foto cerah terakhir, paling lama 32 hari sebelumnya</span></div>
+        </div>
+        <p class="note"><b>Hasil:</b> peta banjir, NDVI, NDWI, dan umur datanya.</p>
+      </div>
+      <div class="gpm reveal">
+        <div class="src-head"><small>Curah hujan · kotak ±11 km · harian</small><b>GPM IMERG</b></div>
+        <div class="vflow">
+          <div class="step"><b>1. Pilih data paling akurat</b><span>versi Final; jika belum terbit, pakai versi cepat</span></div><div class="down"></div>
+          <div class="step"><b>2. Jumlahkan hujan</b><span>1 hari, 3 hari, dan 7 hari terakhir</span></div><div class="down"></div>
+          <div class="step"><b>3. Samakan ukuran peta</b><span>kotak hujan diperbesar tanpa diubah nilainya</span></div>
+        </div>
+        <p class="note"><b>Hasil:</b> peta total hujan 24 jam, 72 jam, 7 hari.</p>
+      </div>
+    </div>
+    <div class="merge reveal">
+      <b>⤵ Penggabungan</b>
+      <div class="mflow">
+        <div class="step"><b>1. Tanggal acuan</b><span>setiap tanggal radar Sentinel-1</span></div><div class="right"></div>
+        <div class="step"><b>2. Cocokkan tanggal</b><span>MODIS &amp; hujan dari hari yang sama, atau H−1 — <b>tidak pernah sesudahnya</b></span></div><div class="right"></div>
+        <div class="step"><b>3. Samakan peta</b><span>semua lapisan ke grid 8800 × 8800 (±10 m)</span></div><div class="right"></div>
+        <div class="step"><b>4. Tambah jarak pantai</b><span>lapisan tetap, sama untuk semua tanggal</span></div><div class="right"></div>
+        <div class="step"><b>5. Simpan</b><span>1 file HDF5 per tanggal + catatan asal tiap lapisan</span></div>
+      </div>
+      <span class="muted">Aturan "tidak dari hari sesudahnya" menjaga agar model tidak "mengintip masa depan".</span>
+    </div>
+  </div>
+</section>
+
+<!-- 07 DATASET -->
+<section class="slide" id="s-dataset" data-title="Data yang terkumpul">
+  <div class="wrap">
+    <div class="kicker">04 · Hasil pengumpulan data</div>
+    <h2>Data yang terkumpul</h2>
+    <p class="lead">Wilayah: Jakarta, Bogor, Depok, Tangerang, dan Bekasi (106,4–107,2° BT, 5,9–6,7° LS).</p>
+    <div class="grid g4">
+      <div class="stat reveal"><b>137</b><span>file HDF5, satu per tanggal pengamatan radar</span></div>
+      <div class="stat reveal"><b>8800²</b><span>piksel per lapisan, ±10 m per piksel</span></div>
+      <div class="stat reveal"><b>11</b><span>lapisan data per file</span></div>
+      <div class="stat reveal"><b>158</b><span>catatan asal data per file</span></div>
+    </div>
+    <div class="grid g-5-7" style="margin-top:20px">
+      <div class="card reveal">
+        <h3>Jumlah file per tahun</h3>
+        <div class="yb">
+          <div><b>31</b><span class="col" data-h="77"></span><span>2023</span></div>
+          <div><b>35</b><span class="col" data-h="87"></span><span>2024</span></div>
+          <div><b>44</b><span class="col" data-h="110"></span><span>2025</span></div>
+          <div><b>27</b><span class="col" data-h="68"></span><span>2026*</span></div>
+        </div>
+        <p class="note">* sampai 30 Juni 2026. Arah lintasan satelit: <b>107 sore</b> (±18:15 WIB) dan <b>30 subuh</b> (±05:33 WIB).</p>
+      </div>
+      <div class="tbl reveal">
+        <table>
+          <thead><tr><th>Lapisan</th><th class="l">Isi</th><th>Ukuran piksel asli</th></tr></thead>
+          <tbody>
+            <tr><td><span class="sw" style="background:var(--s1)"></span>Radar VV, VH</td><td class="l">Nilai pantulan radar</td><td>10 m</td></tr>
+            <tr><td><span class="sw" style="background:var(--modis)"></span>Peta banjir MODIS</td><td class="l">Peta banjir + asal tiap piksel</td><td>250 m</td></tr>
+            <tr><td><span class="sw" style="background:var(--modis)"></span>NDVI, NDWI</td><td class="l">Indeks kehijauan dan indeks air</td><td>500 m</td></tr>
+            <tr><td><span class="sw" style="background:var(--modis)"></span>Umur data NDVI/NDWI</td><td class="l">Berapa hari data optik diambil sebelum tanggal radar</td><td>500 m</td></tr>
+            <tr><td><span class="sw" style="background:var(--gpm)"></span>Hujan 24 jam, 72 jam, 7 hari</td><td class="l">Jumlah hujan (mm)</td><td>±11 km</td></tr>
+            <tr><td><span class="sw" style="background:var(--off)"></span>Jarak ke pantai</td><td class="l">Jarak dalam meter (positif di darat, negatif di laut)</td><td>sama dengan peta</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 08 CONTOH STACK -->
+<section class="slide" id="s-contoh" data-title="Contoh isi data">
+  <div class="wrap">
+    <div class="kicker">04 · Hasil pengumpulan data · Contoh</div>
+    <h2>Contoh isi satu file</h2>
+    <p class="lead">Lima lapisan dari satu tanggal ditampilkan berdampingan. Contoh ini adalah banjir besar 27 Februari 2023: luas air 250 km², hujan 7 hari 182 mm.</p>
+    <figure class="reveal">
+      <div class="fig"><img src="assets/nb/cell14_1.png" alt="Data 27 Februari 2023"></div>
+      <figcaption>27 Februari 2023, dari kiri: citra radar, peta air dari radar, NDWI dan NDVI MODIS (banyak kosong karena awan), dan hujan 7 hari. Genangan luas terlihat di pesisir Bekasi (kanan atas).</figcaption>
+    </figure>
+    <div class="grid g2" style="margin-top:18px">
+      <figure class="reveal">
+        <div class="fig"><img src="assets/nb/cell30_1.png" alt="Tanggal dengan genangan paling sedikit"></div>
+        <figcaption>Tanggal dengan genangan paling sedikit.</figcaption>
+      </figure>
+      <figure class="reveal">
+        <div class="fig"><img src="assets/nb/cell14_2.png" alt="Tanggal dengan genangan ekstrem di 2026"></div>
+        <figcaption>Salah satu tanggal di 2026 dengan genangan sangat luas, yang diperiksa secara visual.</figcaption>
+      </figure>
+    </div>
+  </div>
+</section>
+
+<!-- 09 PREPROCESSING -->
+<section class="slide" id="s-prep" data-title="Persiapan data">
+  <div class="wrap">
+    <div class="kicker">05 · Persiapan data</div>
+    <h2>Dari data mentah ke data latih</h2>
+    <div class="flow reveal" style="margin-bottom:22px">
+      <div class="node done"><div class="n">A</div><h4>Perbesar piksel</h4><p>5×5 piksel dirata-rata menjadi 1 piksel 50 m, agar noise radar berkurang</p></div>
+      <div class="arrow"></div>
+      <div class="node done"><div class="n">B</div><h4>Buang data buruk</h4><p>Hanya daratan; piksel yang datanya kurang dari 80% dibuang</p></div>
+      <div class="arrow"></div>
+      <div class="node done"><div class="n">C</div><h4>Beri label air</h4><p>Nilai radar &lt; −15 dB dianggap air, selain itu darat</p></div>
+      <div class="arrow"></div>
+      <div class="node done"><div class="n">D</div><h4>Cek kualitas</h4><p>Cari tanggal dengan data terlalu sedikit atau genangan tidak wajar</p></div>
+      <div class="arrow"></div>
+      <div class="node done"><div class="n">E</div><h4>Bagi data</h4><p>Latih, validasi, uji, berurutan menurut waktu</p></div>
+    </div>
+    <div class="grid g-7-5">
+      <figure class="reveal">
+        <div class="fig"><img src="assets/nb/cell26_1.png" alt="Pengaruh batas nilai radar"></div>
+        <figcaption>Pengaruh batas nilai radar terhadap label air. Dengan batas −20 dB, rata-rata 0,13% daratan dianggap air; dengan −14 dB, 2,44%. Kami memakai −15 dB (1,74%).</figcaption>
+      </figure>
+      <div class="card reveal">
+        <h3>Hasil cek kualitas</h3>
+        <ul>
+          <li>Luas daratan yang dianalisis: <b>6.515 km²</b>.</li>
+          <li>Tidak ada tanggal dengan data radar kurang dari 30% wilayah.</li>
+          <li>5 tanggal dengan genangan sangat luas diperiksa satu per satu. Semuanya terjadi saat hujan 7 hari tinggi (56–182 mm), jadi dianggap <b>banjir sungguhan</b>.</li>
+          <li><b>Semua 137 tanggal dipakai</b>; tidak ada yang dibuang.</li>
+          <li>Piksel air hanya <b>±1,7%</b> dari daratan, jauh lebih sedikit daripada piksel darat.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 10 EDA -->
+<section class="slide" id="s-eda" data-title="Gambaran data">
+  <div class="wrap">
+    <div class="kicker">05 · Persiapan data · Gambaran data</div>
+    <h2>Genangan, hujan, dan kelengkapan data</h2>
+    <div class="grid g-7-5" style="align-items:start">
+      <figure class="reveal">
+        <div class="fig"><img src="assets/nb/cell24_1.png" alt="Grafik genangan, hujan, dan kelengkapan data"></div>
+        <figcaption>Atas: luas genangan tiap tanggal (warna = kelompok data). Tengah: curah hujan. Bawah: data radar hampir selalu lengkap (±100%), sedangkan data optik MODIS sering turun mendekati 0% saat musim hujan.</figcaption>
+      </figure>
+      <div>
+        <div class="card reveal">
+          <h3>Hubungan luas genangan dengan hujan</h3>
+          <p class="small muted">Korelasi Spearman, 137 tanggal (0 = tidak berhubungan, 1 = sangat kuat)</p>
+          <div class="bars">
+            <div class="row"><span>Hujan 24 jam</span><div class="track"><div class="fill" data-w="18" style="background:var(--gpm)"></div></div><span class="v">0,18</span></div>
+            <div class="row"><span>Hujan 72 jam</span><div class="track"><div class="fill" data-w="27" style="background:var(--gpm)"></div></div><span class="v">0,27</span></div>
+            <div class="row"><span>Hujan 7 hari</span><div class="track"><div class="fill" data-w="37" style="background:var(--gpm)"></div></div><span class="v">0,37</span></div>
+          </div>
+          <p class="small" style="margin:6px 0 0">Makin panjang periode hujan yang dihitung, makin kuat hubungannya dengan luas genangan. Ketiganya signifikan (p &lt; 0,05).</p>
+        </div>
+        <div class="grid g2" style="margin-top:16px">
+          <div class="stat reveal"><b>113 km²</b><span>rata-rata luas air (54–250 km²)</span></div>
+          <div class="stat reveal"><b>68%</b><span>rata-rata wilayah yang terlihat oleh MODIS (min. 0,3%)</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 11 ORBIT & SPLIT -->
+<section class="slide" id="s-orbit" data-title="Arah lintasan & pembagian data">
+  <div class="wrap">
+    <div class="kicker">05 · Persiapan data · Lintasan dan pembagian data</div>
+    <h2>Arah lintasan satelit berpengaruh</h2>
+    <p class="lead">Peta air lebih mirip dengan pengamatan dari <b>arah lintasan yang sama</b> daripada dengan pengamatan tepat sebelumnya. Karena itu kami menambahkan fitur dari pengamatan terakhir dengan arah yang sama.</p>
+    <div class="grid g-7-5" style="align-items:center">
+      <figure class="reveal">
+        <div class="fig"><img src="assets/nb/cell28_1.png" alt="Pengaruh arah lintasan"></div>
+        <figcaption>Kiri: kemiripan peta air antar tanggal. Kanan: nilai radar rata-rata tiap tanggal; lintasan subuh (biru muda) selalu sedikit lebih terang.</figcaption>
+      </figure>
+      <div class="card reveal">
+        <h3>Kemiripan peta air (IoU, 0–1)</h3>
+        <div class="bars">
+          <div class="row"><span>1 pengamatan sebelumnya</span><div class="track"><div class="fill" data-w="52.1" style="background:var(--m-pers)"></div></div><span class="v">0,521</span></div>
+          <div class="row"><span>2 pengamatan sebelumnya</span><div class="track"><div class="fill" data-w="54.8" style="background:var(--m-pers)"></div></div><span class="v">0,548</span></div>
+          <div class="row"><span>Arah lintasan sama</span><div class="track"><div class="fill" data-w="58.8" style="background:var(--accent)"></div></div><span class="v">0,588</span></div>
+        </div>
+      </div>
+    </div>
+    <h3 style="margin-top:28px">Pembagian data menurut waktu</h3>
+    <div class="timeline reveal">
+      <div style="width:1.5%;background:var(--off)" title="Hanya sebagai masukan"></div>
+      <div style="width:68.6%;background:var(--primary)">Latih · 94 tanggal<small>03-02-2023 → 02-10-2025</small></div>
+      <div style="width:14.6%;background:var(--m-lgb)">Validasi · 20<small>Okt 25 → Jan 26</small></div>
+      <div style="width:15.3%;background:var(--accent)">Uji · 21<small>Feb → Jun 26</small></div>
+    </div>
+    <div class="tl-labels"><span>Jan 2023</span><span>Jun 2026</span></div>
+    <p class="note">Data uji adalah data paling akhir, jadi model diuji pada periode yang belum pernah dilihatnya. Dua tanggal pertama hanya dipakai sebagai masukan.</p>
+  </div>
+</section>
+
+<!-- 12 FITUR -->
+<section class="slide" id="s-fitur" data-title="Fitur">
+  <div class="wrap">
+    <div class="kicker">05 · Persiapan data · Fitur</div>
+    <h2>18 informasi untuk setiap piksel</h2>
+    <p class="lead">Untuk memprediksi suatu tanggal, model hanya diberi data dari <b>sebelum</b> tanggal tersebut, ditambah hujan dan citra optik pada hari itu.</p>
+    <div class="grid g4" style="margin-bottom:22px">
+      <div class="card tight reveal"><h3 style="color:var(--s1)">Riwayat radar</h3><div class="chips"><span class="chip sar">air 1 pengamatan lalu</span><span class="chip sar">air 2 pengamatan lalu</span><span class="chip sar">air, arah lintasan sama</span><span class="chip sar">seberapa sering tergenang</span><span class="chip sar">nilai radar terakhir</span><span class="chip sar">nilai radar, arah sama</span></div></div>
+      <div class="card tight reveal"><h3 style="color:var(--gpm)">Hujan</h3><div class="chips"><span class="chip rain">24 jam</span><span class="chip rain">72 jam</span><span class="chip rain">7 hari</span><span class="chip rain">hujan beberapa hari terakhir</span></div></div>
+      <div class="card tight reveal"><h3 style="color:var(--modis)">Optik</h3><div class="chips"><span class="chip opt">NDVI</span><span class="chip opt">NDWI</span><span class="chip opt">NDWI dibanding biasanya</span><span class="chip opt">NDWI tersedia?</span></div></div>
+      <div class="card tight reveal"><h3 style="color:#4b5565">Lainnya</h3><div class="chips"><span class="chip ctx">jarak ke pantai</span><span class="chip ctx">jarak hari ke pengamatan lalu</span><span class="chip ctx">jarak hari, arah sama</span><span class="chip ctx">arah lintasan sama?</span></div></div>
+    </div>
+    <div class="grid g2">
+      <figure class="reveal">
+        <div class="fig"><img src="assets/nb/cell32_1.png" alt="Hubungan fitur dengan label air"></div>
+        <figcaption>Hubungan tiap fitur dengan label air. Di <b>area yang kadang tergenang</b>, NDWI dan hujan menjadi lebih berguna.</figcaption>
+      </figure>
+      <figure class="reveal">
+        <div class="fig"><img src="assets/nb/cell36_1.png" alt="Fitur paling berpengaruh di LightGBM"></div>
+        <figcaption>Fitur paling berpengaruh di model LightGBM: seberapa sering piksel tergenang di masa lalu, dan nilai radar pada pengamatan sebelumnya.</figcaption>
+      </figure>
+    </div>
+  </div>
+</section>
+
+<!-- 13 MODEL -->
+<section class="slide" id="s-model" data-title="Model yang dibuat">
+  <div class="wrap">
+    <div class="kicker">06 · Pemodelan</div>
+    <h2>Model yang dibuat</h2>
+    <p class="lead">Semua model menebak peta air pada pengamatan Sentinel-1 berikutnya, dan diuji dengan data yang sama.</p>
+    <div class="grid g3" style="margin-bottom:22px">
+      <div class="card reveal" style="border-top:4px solid var(--m-pers)">
+        <h3>Persistence (pembanding)</h3>
+        <p class="muted small" style="margin:0">Tebakan paling sederhana: kondisinya sama dengan pengamatan sebelumnya. Ada 3 versi: 1 pengamatan lalu, 2 pengamatan lalu, dan pengamatan terakhir dengan arah lintasan sama.</p>
+      </div>
+      <div class="card reveal" style="border-top:4px solid var(--m-lgb)">
+        <h3>LightGBM</h3>
+        <p class="muted small" style="margin:0">Model machine learning biasa. Setiap piksel dinilai dari 18 fiturnya. Dilatih dengan 4,7 juta piksel.</p>
+      </div>
+      <div class="card reveal" style="border-top:4px solid var(--m-convlstm)">
+        <h3>ConvLSTM</h3>
+        <p class="muted small" style="margin:0">Model deep learning yang membaca <b>tiga pengamatan berurutan</b>, sehingga bisa mempelajari perubahan genangan dari waktu ke waktu.</p>
+      </div>
+    </div>
+    <div class="card reveal">
+      <h3>Cara kerja ConvLSTM</h3>
+      <div class="lstm" style="margin-top:12px">
+        <div class="frames">
+          <div class="frame"><b>2 pengamatan lalu</b><br><span class="muted small">19 lapisan · 64×64 piksel</span></div>
+          <div class="frame"><b>1 pengamatan lalu</b><br><span class="muted small">19 lapisan · 64×64 piksel</span></div>
+          <div class="frame t"><b>Tanggal yang ditebak</b><br><span class="muted small">data radar dikosongkan</span></div>
+        </div>
+        <div class="arrow"></div>
+        <div class="cells">
+          <div class="cell"><b>Lapisan ConvLSTM 1</b><small>mengingat pola dari pengamatan sebelumnya</small></div>
+          <div class="cell"><b>Lapisan ConvLSTM 2</b><small>menggabungkan pola menjadi gambaran akhir</small></div>
+        </div>
+        <div class="arrow"></div>
+        <div class="headbox"><b>Lapisan akhir</b><br><small>mengubah hasil menjadi satu peta</small></div>
+        <div class="arrow"></div>
+        <div class="outbox"><b>Peta peluang air</b><br><span class="muted small">0 = darat, 1 = air</span></div>
+      </div>
+      <p class="note" style="margin-top:14px">Model punya <b>506.177 parameter</b>. Data radar pada tanggal yang ditebak dikosongkan, karena saat prediksi dibuat data itu memang belum ada.</p>
+    </div>
+  </div>
+</section>
+
+<!-- 14 TRAINING -->
+<section class="slide" id="s-training" data-title="Pelatihan ConvLSTM">
+  <div class="wrap">
+    <div class="kicker">06 · Pemodelan · Pelatihan</div>
+    <h2>Pelatihan ConvLSTM</h2>
+    <figure class="reveal">
+      <div class="fig"><img src="assets/convlstm_training.png" alt="Grafik pelatihan ConvLSTM"></div>
+      <figcaption>Model dilatih 3 kali dengan titik awal acak yang berbeda (seed). Lingkaran = hasil terbaik yang disimpan. Pelatihan berhenti sendiri saat hasil validasi tidak membaik lagi.</figcaption>
+    </figure>
+    <div class="grid g-5-7" style="margin-top:18px;align-items:start">
+      <div class="card reveal">
+        <h3>Pengaturan</h3>
+        <dl class="kv">
+          <dt>Fungsi loss</dt><dd>Focal + Dice (cocok untuk data air yang sedikit)</dd>
+          <dt>Optimizer</dt><dd>AdamW</dd>
+          <dt>Ukuran potongan</dt><dd>64×64 piksel, 16 potongan per langkah</dd>
+          <dt>Jumlah epoch</dt><dd>maks. 60, berhenti otomatis</dd>
+          <dt>Variasi data</dt><dd>potongan dibalik dan diputar</dd>
+          <dt>Pengulangan</dt><dd>3 kali, hasilnya dirata-rata</dd>
+        </dl>
+      </div>
+      <div class="reveal">
+        <div class="tbl">
+        <table>
+          <thead><tr><th>Percobaan</th><th>PR-AUC validasi</th><th>F1 validasi</th><th>Epoch terbaik</th><th>Waktu</th></tr></thead>
+          <tbody>
+            <tr><td>Seed 42</td><td>0,8213</td><td>0,7561</td><td>15 dari 27</td><td>45 mnt</td></tr>
+            <tr><td>Seed 7</td><td>0,8139</td><td>0,7457</td><td>42 dari 54</td><td>89 mnt</td></tr>
+            <tr><td>Seed 2024</td><td>0,8119</td><td>0,7474</td><td>24 dari 36</td><td>59 mnt</td></tr>
+            <tr class="hl"><td>Rata-rata 3 seed</td><td>0,8227</td><td>0,7555</td><td>—</td><td>±3,2 jam</td></tr>
+            <tr><td>LightGBM</td><td>0,8195</td><td>0,7517</td><td>—</td><td>±4 mnt</td></tr>
+          </tbody>
+        </table>
+        </div>
+        <div class="banner"><b>!</b><span><b>Masalah yang sudah diperbaiki:</b> di percobaan awal, pelatihan gagal sejak epoch ke-3 sampai ke-5 karena satu fitur nilainya hampir selalu sama sehingga perhitungannya meledak. Setelah diperbaiki, pelatihan berjalan normal tanpa error.</span></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 15 HASIL TEST -->
+<section class="slide" id="s-hasil" data-title="Hasil uji">
+  <div class="wrap">
+    <div class="kicker">07 · Evaluasi</div>
+    <h2>Hasil pada data uji</h2>
+    <p class="lead">Diuji pada 21 tanggal (Feb–Jun 2026). Hasil dilihat di tiga kelompok area: <b>seluruh daratan</b>, <b>area yang kadang tergenang</b>, dan <b>genangan baru</b> (area yang sebelumnya kering lalu tergenang).</p>
+    <div class="grid g-5-7">
+      <div class="card reveal">
+        <h3>Skor F1 (0–1, makin tinggi makin baik)</h3>
+        <div class="legend"><span><i style="background:var(--m-convlstm)"></i>ConvLSTM</span><span><i style="background:var(--m-lgb)"></i>LightGBM</span><span><i style="background:var(--m-pers)"></i>Persistence terbaik</span></div>
+        <div class="bars">
+          <div class="grp"><h4>Seluruh daratan</h4>
+            <div class="row"><span>ConvLSTM</span><div class="track"><div class="fill" data-w="72.96" style="background:var(--m-convlstm)"></div></div><span class="v">0,730</span></div>
+            <div class="row"><span>LightGBM</span><div class="track"><div class="fill" data-w="73.48" style="background:var(--m-lgb)"></div></div><span class="v">0,735</span></div>
+            <div class="row"><span>Persistence</span><div class="track"><div class="fill" data-w="68.78" style="background:var(--m-pers)"></div></div><span class="v">0,688</span></div>
+          </div>
+          <div class="grp"><h4>Area yang kadang tergenang</h4>
+            <div class="row"><span>ConvLSTM</span><div class="track"><div class="fill" data-w="62.62" style="background:var(--m-convlstm)"></div></div><span class="v">0,626</span></div>
+            <div class="row"><span>LightGBM</span><div class="track"><div class="fill" data-w="61.31" style="background:var(--m-lgb)"></div></div><span class="v">0,613</span></div>
+            <div class="row"><span>Persistence</span><div class="track"><div class="fill" data-w="58.79" style="background:var(--m-pers)"></div></div><span class="v">0,588</span></div>
+          </div>
+          <div class="grp" style="margin-bottom:0"><h4>Genangan baru</h4>
+            <div class="row"><span>ConvLSTM</span><div class="track"><div class="fill" data-w="26.64" style="background:var(--m-convlstm)"></div></div><span class="v">0,266</span></div>
+            <div class="row"><span>LightGBM</span><div class="track"><div class="fill" data-w="27.00" style="background:var(--m-lgb)"></div></div><span class="v">0,270</span></div>
+            <div class="row"><span>Persistence</span><div class="track"><div class="fill" data-w="0" style="background:var(--m-pers)"></div></div><span class="v">0,000</span></div>
+          </div>
+        </div>
+      </div>
+      <div>
+        <div class="tbl reveal">
+          <table>
+            <thead><tr><th>Model</th><th>F1 seluruh</th><th>F1 kadang tergenang</th><th>Recall kadang tergenang</th><th>Precision seluruh</th></tr></thead>
+            <tbody>
+              <tr><td>Persistence (1 lalu)</td><td>0,580</td><td>0,409</td><td>0,425</td><td>0,567</td></tr>
+              <tr><td>Persistence (2 lalu)</td><td>0,677</td><td>0,572</td><td>0,607</td><td>0,654</td></tr>
+              <tr><td>Persistence (arah sama)</td><td>0,688</td><td>0,588</td><td>0,622</td><td>0,665</td></tr>
+              <tr><td>LightGBM</td><td class="win">0,735</td><td>0,613</td><td>0,641</td><td class="win">0,717</td></tr>
+              <tr class="hl"><td>ConvLSTM</td><td>0,730</td><td class="win">0,626</td><td class="win">0,701</td><td>0,681</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="tbl reveal" style="margin-top:14px">
+          <table>
+            <thead><tr><th>Model</th><th>PR-AUC seluruh</th><th>PR-AUC genangan baru</th><th>Luas tebakan</th><th>Selisih luas</th></tr></thead>
+            <tbody>
+              <tr><td>LightGBM</td><td class="win">0,808</td><td class="win">0,278</td><td>122,6 km²</td><td class="win">+5,0%</td></tr>
+              <tr class="hl"><td>ConvLSTM</td><td>0,804</td><td>0,225</td><td>134,9 km²</td><td>+15,5%</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="note"><b>Recall</b> = berapa persen air sungguhan yang tertangkap. <b>Precision</b> = berapa persen tebakan air yang benar. <b>F1</b> = gabungan keduanya. <b>PR-AUC</b> = rangkuman precision dan recall di semua batas keputusan. Luas air sebenarnya rata-rata 116,8 km². Hijau = terbaik di kolom itu.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 16 PETA PREDIKSI -->
+<section class="slide" id="s-peta" data-title="Peta tebakan">
+  <div class="wrap">
+    <div class="kicker">07 · Evaluasi · Contoh peta</div>
+    <h2>Tebakan ConvLSTM dibanding kenyataan</h2>
+    <p class="lead">Tiga tanggal uji dengan genangan baru paling luas. Biru = air, abu-abu = darat.</p>
+    <div data-tabs class="reveal">
+      <div class="tabs">
+        <button class="on">27 Mar 2026</button>
+        <button>23 Feb 2026</button>
+        <button>19 Feb 2026</button>
+      </div>
+      <div class="tabpane on">
+        <figure><div class="fig"><img src="assets/map_convlstm_1.png" alt="Peta 27 Maret 2026"></div>
+        <figcaption>Sebenarnya 168,2 km², tebakan 120,3 km², genangan baru 66,0 km². Genangan di pesisir timur laut tertebak, tetapi luasnya ke arah darat kurang.</figcaption></figure>
+      </div>
+      <div class="tabpane">
+        <figure><div class="fig"><img src="assets/map_convlstm_2.png" alt="Peta 23 Februari 2026"></div>
+        <figcaption>Sebenarnya 217,0 km², tebakan 139,1 km², genangan baru 57,9 km². Lokasi banjir benar, tetapi luasnya ditebak lebih kecil.</figcaption></figure>
+      </div>
+      <div class="tabpane">
+        <figure><div class="fig"><img src="assets/map_convlstm_3.png" alt="Peta 19 Februari 2026"></div>
+        <figcaption>Sebenarnya 120,6 km², tebakan 130,4 km², genangan baru 46,6 km². Luasnya mendekati, sedikit lebih besar.</figcaption></figure>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 17 SIGNIFIKANSI & TEMUAN -->
+<section class="slide" id="s-temuan" data-title="Uji statistik & temuan">
+  <div class="wrap">
+    <div class="kicker">07 · Evaluasi · Temuan sementara</div>
+    <h2>Uji statistik dan temuan sementara</h2>
+    <div class="grid g2" style="align-items:start">
+      <div>
+        <div class="tbl reveal">
+          <table>
+            <thead><tr><th>Area</th><th>Skor</th><th>Selisih ConvLSTM − LightGBM</th><th class="l">Artinya</th></tr></thead>
+            <tbody>
+              <tr><td>Seluruh daratan</td><td>PR-AUC</td><td>−0,007</td><td class="l muted">Tidak berbeda nyata</td></tr>
+              <tr><td>Seluruh daratan</td><td>F1</td><td>−0,005</td><td class="l muted">Tidak berbeda nyata</td></tr>
+              <tr><td>Kadang tergenang</td><td>PR-AUC</td><td>−0,002</td><td class="l muted">Tidak berbeda nyata</td></tr>
+              <tr class="hl"><td>Kadang tergenang</td><td>F1</td><td>+0,013</td><td class="l">ConvLSTM lebih baik</td></tr>
+              <tr><td>Genangan baru</td><td>PR-AUC</td><td>−0,056</td><td class="l">LightGBM lebih baik</td></tr>
+              <tr><td>Genangan baru</td><td>F1</td><td>−0,004</td><td class="l muted">Tidak berbeda nyata</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="note">Diuji dengan bootstrap: wilayah dibagi ke blok-blok, lalu diambil acak 1.000 kali untuk melihat apakah selisihnya konsisten (tingkat kepercayaan 95%). Uji kedua per tanggal (Wilcoxon) tidak menemukan selisih yang nyata.</p>
+      </div>
+      <div class="card reveal">
+        <div class="find"><div class="ic good">✓</div><div><b>Jauh lebih baik dari tebakan sederhana.</b><br><span class="muted small">ConvLSTM dan LightGBM sama-sama mengalahkan Persistence, dan bisa menemukan sebagian genangan baru. Persistence tidak mungkin menemukannya.</span></div></div>
+        <div class="find"><div class="ic eq">=</div><div><b>Secara keseluruhan setara dengan LightGBM.</b><br><span class="muted small">Untuk seluruh daratan, selisihnya tidak nyata.</span></div></div>
+        <div class="find"><div class="ic good">↑</div><div><b>Lebih baik di area yang kadang tergenang.</b><br><span class="muted small">F1 lebih tinggi 0,013 karena ConvLSTM menangkap lebih banyak air: 70,1% dibanding 64,1%.</span></div></div>
+        <div class="find"><div class="ic warn">!</div><div><b>Masih perlu diperbaiki.</b><br><span class="muted small">Lemah di genangan baru, dan hasilnya paling berubah-ubah antar percobaan. Luas air ditebak 15,5% terlalu besar. Waktu latihnya ±3,2 jam, dibanding ±4 menit untuk LightGBM.</span></div></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 18 RENCANA -->
+<section class="slide" id="s-rencana" data-title="Rencana">
+  <div class="wrap">
+    <div class="kicker">08 · Rencana</div>
+    <h2>Langkah berikutnya</h2>
+    <div class="grid g-7-5" style="align-items:start">
+      <div class="next">
+        <div class="card reveal"><h3>Memilih model deep learning kedua</h3><p class="muted small" style="margin:0">Pengganti U-Net. Dilatih dan diuji dengan data dan cara yang sama, agar bisa dibandingkan langsung dengan ConvLSTM.</p></div>
+        <div class="card reveal"><h3>Memperbaiki tebakan ConvLSTM yang terlalu luas</h3><p class="muted small" style="margin:0">Menyesuaikan batas keputusan air, dan membuat hasil pada genangan baru lebih stabil.</p></div>
+        <div class="card reveal"><h3>Perbandingan akhir dan penulisan</h3><p class="muted small" style="margin:0">Membandingkan semua model, lalu menulis artikel data dan artikel penelitian.</p></div>
+      </div>
+      <div class="reveal">
+        <div class="kicker" style="margin-top:4px">Rencana publikasi · Data in Brief</div>
+        <div class="titlebox">A Sentinel-1–MODIS–GPM IMERG multi-source dataset for flood monitoring and prediction in Jabodetabek, Indonesia</div>
+        <p class="note" style="margin-top:14px">Artikel data menjelaskan 137 file data beserta cara pengumpulannya. Hasil model dilaporkan di artikel penelitian terpisah.</p>
+        <div class="card" style="margin-top:20px;text-align:center">
+          <div style="font-size:42px;line-height:1">🙏</div>
+          <h3 style="margin-top:10px">Terima kasih</h3>
+          <p class="muted small" style="margin:0">Silakan beri masukan atau pertanyaan.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<script src="assets/app.js"></script>
+</body>
+</html>

@@ -237,3 +237,29 @@ npm-debug.log*
 
 # Alembic (keep alembic.ini but ignore migration temp)
 alembic/versions/__pycache__/
+
+# ---------------------------------------------------------------------------
+# MODELS PAGE (web/models.html)
+# ---------------------------------------------------------------------------
+# Built by scripts/build_models_content.py: JSON, WebP figures and the scrubbed
+# notebook copies offered for download. Committed so the static page works
+# without running the build; *.ipynb/*.png above would otherwise hide them.
+!web/models/
+!web/models/**
+!scripts/models_src/shots/
+!scripts/models_src/shots/*.png
+
+# ---------------------------------------------------------------------------
+# STARTER KIT (starter_kit/, web/starter-kit/)
+# ---------------------------------------------------------------------------
+# The kit's notebooks are built from starter_kit/notebooks_src/ by
+# starter_kit/tools/nbbuild.py and committed so the folder runs as it is.
+# What the kit writes when someone runs it stays out of git.
+!starter_kit/notebooks/*.ipynb
+starter_kit/orbitkit.toml
+starter_kit/cache/
+starter_kit/results/
+# Built by scripts/build_starter_kit.py and committed, like web/models/: the
+# public Starter Kit page serves them as static files (*.zip is ignored above).
+!web/starter-kit/
+!web/starter-kit/**

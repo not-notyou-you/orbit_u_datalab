@@ -31,7 +31,7 @@ router = APIRouter()
         "Use direction=descendants to trace forward to derived products."
     ),
 )
-async def get_lineage(
+def get_lineage(
     product_id: int,
     db:         DatabaseClient = Depends(get_db),
     direction:  str            = Query(

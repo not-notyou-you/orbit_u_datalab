@@ -32,6 +32,7 @@ from api.schemas import (
     TierStorageItem,
 )
 from etl import folder_manager as fm
+from api.auth import Principal, current_principal, require_dataset_manager, require_user
 from api.deps import get_db
 from etl.database_client import DatabaseClient
 from etl.dataset_manager import DatasetManager
@@ -50,9 +51,10 @@ def _slugify(name: str) -> str:
 
 
 @router.post("", status_code=201, response_model=DatasetCreateResponse, summary="Create a new dataset")
-async def create_dataset(
+def create_dataset(
     req: CreateDatasetRequest,
     db: DatabaseClient = Depends(get_db),
+    principal: Principal = Depends(require_user),
 ) -> DatasetCreateResponse:
     """Buat dataset dari konfigurasi per-satelit (DOCS/INTERFACE.md "Create Dataset").
 
@@ -73,6 +75,9 @@ async def create_dataset(
             description=req.description,
             quality_settings=req.quality_settings.model_dump() if req.quality_settings else None,
             generate_preview=req.generate_preview,
+            # Pembuat dicatat untuk catalog dan kepemilikan (D33). Akun layanan
+            # API key tidak punya user_id: datasetnya tanpa pemilik (admin saja).
+            created_by=principal.user_id,
         )
     except (ValueError, RuntimeError) as exc:
         raise HTTPException(400, str(exc))
@@ -87,8 +92,9 @@ async def create_dataset(
     response_model=DatasetLastConfigResponse,
     summary="Last dataset configuration ('Reuse Previous Config' button)",
 )
-async def get_last_dataset_config(
+def get_last_dataset_config(
     db: DatabaseClient = Depends(get_db),
+    principal: Principal = Depends(require_user),
 ) -> DatasetLastConfigResponse:
     """Config dataset terakhir yang dibuat: region, sources + level pemrosesan,
     strategi fusi, opsi preview, dan rentang tanggal.
@@ -97,14 +103,15 @@ async def get_last_dataset_config(
     menduplikasi dataset (DOCS/DECISIONS.md D13). Rentang tanggal diikutkan
     sebagai preset yang bisa diedit di wizard, bukan dikunci.
     """
-    config = db.get_last_dataset_config()
+    # Config terakhir milik user yang login; akun layanan melihat yang terbaru.
+    config = db.get_last_dataset_config(created_by=principal.user_id)
     if not config:
         raise HTTPException(404, "No dataset found yet")
     return DatasetLastConfigResponse(**config)
 
 
 @router.get("", response_model=DatasetListResponse, summary="List dataset")
-async def list_datasets(
+def list_datasets(
     db: DatabaseClient = Depends(get_db),
     limit: int = Query(20, ge=1, le=200),
     offset: int = Query(0, ge=0),
@@ -114,7 +121,7 @@ async def list_datasets(
 
 
 @router.get("/{dataset_id}", response_model=DatasetDetail, summary="Detail dataset")
-async def get_dataset(dataset_id: int, db: DatabaseClient = Depends(get_db)) -> DatasetDetail:
+def get_dataset(dataset_id: int, db: DatabaseClient = Depends(get_db)) -> DatasetDetail:
     result = _mgr(db).get_dataset(dataset_id)
     if result is None:
         raise HTTPException(404, f"Dataset {dataset_id} not found")
@@ -122,7 +129,7 @@ async def get_dataset(dataset_id: int, db: DatabaseClient = Depends(get_db)) -> 
 
 
 @router.get("/{dataset_id}/status", response_model=DatasetProgressResponse, summary="Progres pipeline dataset")
-async def get_dataset_status(dataset_id: int, db: DatabaseClient = Depends(get_db)) -> DatasetProgressResponse:
+def get_dataset_status(dataset_id: int, db: DatabaseClient = Depends(get_db)) -> DatasetProgressResponse:
     result = _mgr(db).get_progress(dataset_id)
     if result is None:
         raise HTTPException(404, f"Dataset {dataset_id} not found")
@@ -130,11 +137,13 @@ async def get_dataset_status(dataset_id: int, db: DatabaseClient = Depends(get_d
 
 
 @router.post("/{dataset_id}/pause", response_model=DatasetPauseResponse, summary="Pause dataset")
-async def pause_dataset(
+def pause_dataset(
     dataset_id: int,
     req: DatasetPauseRequest = DatasetPauseRequest(),
     db: DatabaseClient = Depends(get_db),
+    principal: Principal | None = Depends(current_principal),
 ) -> DatasetPauseResponse:
+    require_dataset_manager(db, principal, dataset_id)
     try:
         result = _mgr(db).pause_dataset(dataset_id, reason=req.reason)
     except ValueError as exc:
@@ -143,7 +152,12 @@ async def pause_dataset(
 
 
 @router.post("/{dataset_id}/resume", response_model=DatasetResumeResponse, summary="Resume dataset")
-async def resume_dataset(dataset_id: int, db: DatabaseClient = Depends(get_db)) -> DatasetResumeResponse:
+def resume_dataset(
+    dataset_id: int,
+    db: DatabaseClient = Depends(get_db),
+    principal: Principal | None = Depends(current_principal),
+) -> DatasetResumeResponse:
+    require_dataset_manager(db, principal, dataset_id)
     try:
         result = _mgr(db).resume_dataset(dataset_id)
     except ValueError as exc:
@@ -152,11 +166,13 @@ async def resume_dataset(dataset_id: int, db: DatabaseClient = Depends(get_db)) 
 
 
 @router.post("/{dataset_id}/cancel", response_model=DatasetCancelResponse, summary="Cancel a running dataset")
-async def cancel_dataset(
+def cancel_dataset(
     dataset_id: int,
     req: DatasetCancelRequest = DatasetCancelRequest(),
     db: DatabaseClient = Depends(get_db),
+    principal: Principal | None = Depends(current_principal),
 ) -> DatasetCancelResponse:
+    require_dataset_manager(db, principal, dataset_id)
     try:
         result = _mgr(db).cancel_dataset(dataset_id, cascade_delete=req.cascade_delete)
     except ValueError as exc:
@@ -165,7 +181,7 @@ async def cancel_dataset(
 
 
 @router.get("/{dataset_id}/logs", response_model=DatasetLogsResponse, summary="Log pipeline terstruktur per stage")
-async def get_dataset_logs(
+def get_dataset_logs(
     dataset_id: int,
     stage: str | None = Query(None, description="Filter stage, mis. DOWNLOAD, CROP, FUSION"),
     status: str | None = Query(None, description="Filter by status: STARTED, RUNNING, COMPLETED, FAILED"),
@@ -183,11 +199,14 @@ async def get_dataset_logs(
 
 
 @router.delete("/{dataset_id}", response_model=DatasetDeleteResponse, summary="Hapus dataset")
-async def delete_dataset(
+def delete_dataset(
     dataset_id: int,
     force: bool = Query(False, description="Force-stop any running process, then delete"),
     db: DatabaseClient = Depends(get_db),
+    principal: Principal | None = Depends(current_principal),
 ) -> DatasetDeleteResponse:
+    # Hanya pembuatnya atau admin (D33).
+    require_dataset_manager(db, principal, dataset_id)
     try:
         result = _mgr(db).delete_dataset(dataset_id, force=force)
     except ValueError as exc:
@@ -196,7 +215,7 @@ async def delete_dataset(
 
 
 @router.get("/{dataset_id}/deletion-progress", response_model=DeletionProgressResponse, summary="Deletion progress")
-async def get_deletion_progress(dataset_id: int, db: DatabaseClient = Depends(get_db)) -> DeletionProgressResponse:
+def get_deletion_progress(dataset_id: int, db: DatabaseClient = Depends(get_db)) -> DeletionProgressResponse:
     result = _mgr(db).get_deletion_progress(dataset_id)
     if result is None:
         raise HTTPException(404, "There is no deletion in progress for this dataset")
@@ -236,7 +255,7 @@ def _resolve_tier_source(tier: str, source: str | None) -> tuple[str, str | None
 
 
 @router.get("/{dataset_id}/download", summary="Unduh dataset (ZIP)")
-async def download_dataset(
+def download_dataset(
     dataset_id: int,
     tier: str | None = Query(None, description="Limit to one tier, e.g. gold"),
     source: str | None = Query(None, description="Limit to one source, e.g. modis"),
@@ -286,7 +305,7 @@ async def download_dataset(
 
 
 @router.get("/{dataset_id}/metadata", summary="metadata.json level-dataset")
-async def get_dataset_metadata(dataset_id: int, db: DatabaseClient = Depends(get_db)) -> dict:
+def get_dataset_metadata(dataset_id: int, db: DatabaseClient = Depends(get_db)) -> dict:
     """Isi data/datasets/{id}_{slug}/metadata.json apa adanya.
 
     Ini ringkasan yang ditulis orchestrator tiap job selesai, bukan sumber
@@ -381,6 +400,13 @@ def _preview_level_payload(
 ) -> dict:
     """Isi satu level preview: PNG per jenis render + sidecar-nya."""
     base_url = f"/api/datasets/{dataset_id}/preview/{scene}/{level}"
+    # Layout lama: folder kind sudah per tanggal dan nama PNG-nya tanpa
+    # tanggal, jadi saringan per-tanggal berdasarkan nama berkas tidak berlaku.
+    legacy = fm.is_legacy_layout(fm.get_dataset_root(dataset_id, name))
+
+    def belongs(filename: str) -> bool:
+        return legacy or _belongs_to_scene(filename, scene)
+
     kinds: dict[str, dict] = {}
     for kind in fm.PREVIEW_KINDS:
         kind_dir = fm.get_preview_kind_dir(dataset_id, name, scene, kind, level)
@@ -394,7 +420,7 @@ def _preview_level_payload(
                 continue
             # Sidecar lama bisa memuat entri tanggal lain; entri yang bukan
             # milik tanggal ini tidak boleh ikut ditampilkan di sini.
-            if not _belongs_to_scene(filename, scene):
+            if not belongs(filename):
                 continue
             images.append({**entry, "url": f"{base_url}/{kind}/{filename}"})
         # Cadangan kalau sidecar tidak terbaca: listing PNG tanggal ini apa
@@ -405,7 +431,7 @@ def _preview_level_payload(
                  "url": f"{base_url}/{kind}/{f.name}",
                  "size_bytes": f.stat().st_size}
                 for f in sorted(kind_dir.glob("*.png"))
-                if _belongs_to_scene(f.name, scene)
+                if belongs(f.name)
             ]
         kinds[kind] = {
             "count": len(images),
@@ -439,8 +465,11 @@ def _read_coverage_quality(dataset_id: int, name: str, scene: str) -> dict:
     # co-occurrence / full-coverage, lihat etl/fusion_strategies.SUBFOLDER) --
     # daripada query DB buat tahu strategi dataset ini, cukup coba ketiganya
     # dan pakai yang pertama kebetulan ada.
+    # Pola kedua: dataset berlayout lama menaruh berkasnya langsung di
+    # {YYYYMMDD}/fusion/ tanpa subfolder strategi.
     h5_path = next(
-        (p for p in fusion_dir.glob(f"*/fusion_{scene}_*_processed.h5") if p.is_file()),
+        (p for pattern in (f"*/fusion_{scene}_*_processed.h5", f"fusion_{scene}_processed.h5")
+         for p in fusion_dir.glob(pattern) if p.is_file()),
         None,
     )
     if h5_path is None:
@@ -503,7 +532,7 @@ def _preview_scene_payload(dataset_id: int, name: str, scene: str) -> dict:
     "/{dataset_id}/preview",
     summary="Dataset preview gallery (grayscale + colored per date)",
 )
-async def list_dataset_previews(
+def list_dataset_previews(
     dataset_id: int,
     scene: str | None = Query(None, description="Limit to one date (YYYYMMDD)"),
     db: DatabaseClient = Depends(get_db),
@@ -578,7 +607,7 @@ def _resolve_preview_image(
     response_class=FileResponse,
     summary="A single preview PNG at one processing level",
 )
-async def get_preview_image_at_level(
+def get_preview_image_at_level(
     dataset_id: int,
     scene: str,
     level: str,
@@ -606,7 +635,7 @@ async def get_preview_image_at_level(
     response_class=FileResponse,
     summary="A single preview PNG (default level)",
 )
-async def get_preview_image(
+def get_preview_image(
     dataset_id: int,
     scene: str,
     kind: str,
@@ -649,13 +678,19 @@ _DETAIL_STAGES: tuple[tuple[str, str], ...] = (
     ("despeckled", "processing"), ("indices", "processing"),
     ("accumulated", "processing"), ("cog", "processing"),
 )
+# Dataset berlayout lama (D15, tidak dimigrasi) masih menyimpan foldernya
+# dengan nama tier pra-D14, jadi nama baru di atas tidak menemukan apa pun.
+_LEGACY_DETAIL_STAGES: tuple[tuple[str, str], ...] = (
+    ("raw", "download"), ("bronze", "download"),
+    ("silver", "processing"), ("gold", "processing"),
+)
 
 
 @router.get(
     "/{dataset_id}/storage/by-source",
     summary="Per-satellite data: downloaded/processed scenes + storage per stage",
 )
-async def get_dataset_storage_by_source(
+def get_dataset_storage_by_source(
     dataset_id: int, db: DatabaseClient = Depends(get_db)
 ) -> dict:
     info = _mgr(db).get_dataset(dataset_id)
@@ -670,10 +705,15 @@ async def get_dataset_storage_by_source(
             for sc, files in sorted(files_by_scene.items())
         ]
 
+    detail_stages = (
+        _LEGACY_DETAIL_STAGES
+        if fm.is_legacy_layout(fm.get_dataset_root(dataset_id, name))
+        else _DETAIL_STAGES
+    )
     sources: dict[str, dict] = {}
     for src in fm.SOURCES:
         stages = []
-        for tier, phase in _DETAIL_STAGES:
+        for tier, phase in detail_stages:
             if src not in fm.TIER_SOURCES.get(tier, ()):
                 continue
             files_by_scene = {
@@ -718,7 +758,7 @@ async def get_dataset_storage_by_source(
     response_model=DatasetStorageSummary,
     summary="Storage summary per tier and per source for this dataset",
 )
-async def get_dataset_storage_summary(
+def get_dataset_storage_summary(
     dataset_id: int, db: DatabaseClient = Depends(get_db)
 ) -> DatasetStorageSummary:
     info = _mgr(db).get_dataset(dataset_id)
@@ -767,7 +807,7 @@ async def get_dataset_storage_summary(
     response_model=DatasetTierFilesResponse,
     summary="List this dataset's files per tier, grouped by source and scene",
 )
-async def list_dataset_tier_files(
+def list_dataset_tier_files(
     dataset_id: int,
     tier: str,
     source: str | None = Query(None, description="Filter satu source: sentinel1 | modis | gpm"),
@@ -857,7 +897,7 @@ def _masks_dir(dataset_id: int, name: str) -> Path:
     "/{dataset_id}/masks",
     summary="Dataset reference layers (land/sea and permanent water)",
 )
-async def list_dataset_masks(
+def list_dataset_masks(
     dataset_id: int,
     db: DatabaseClient = Depends(get_db),
 ) -> dict:
@@ -911,7 +951,7 @@ async def list_dataset_masks(
     response_class=FileResponse,
     summary="A single reference-layer PNG",
 )
-async def get_mask_image(
+def get_mask_image(
     dataset_id: int,
     filename: str,
     db: DatabaseClient = Depends(get_db),

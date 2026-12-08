@@ -3,7 +3,17 @@
 -- EXTENSIONS
 -- ---------------------------------------------------------------------------
 CREATE EXTENSION IF NOT EXISTS postgis;
-CREATE EXTENSION IF NOT EXISTS timescaledb CASCADE;
+-- TimescaleDB opsional: dipasang bila tersedia di server (image Docker
+-- timescale/timescaledb-ha menyediakannya), dilewati di PostgreSQL biasa.
+-- Blok hypertable di bawah sudah memeriksa pg_extension, jadi skema tetap
+-- lengkap tanpa ekstensi ini.
+DO $$ BEGIN
+    IF EXISTS (SELECT 1 FROM pg_available_extensions WHERE name = 'timescaledb') THEN
+        CREATE EXTENSION IF NOT EXISTS timescaledb CASCADE;
+    ELSE
+        RAISE NOTICE 'TimescaleDB not available - continuing with plain PostgreSQL';
+    END IF;
+END $$;
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 

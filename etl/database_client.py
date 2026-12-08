@@ -880,6 +880,33 @@ class DatasetVersion(Base):
         return f"<DatasetVersion id={self.version_id} product={self.product_id} v={self.version_number}>"
 
 
+class User(Base):
+    """Akun login web UI (migrasi 027, DOCS/DECISIONS.md D33).
+
+    Dibuat admin lewat scripts/manage_users.py; tidak ada registrasi publik.
+    `token_version` ikut ditandatangani di cookie sesi (api/auth.py), jadi
+    menaikkannya mencabut semua sesi akun ini sekaligus.
+    """
+    __tablename__ = "users"
+    __table_args__ = (
+        CheckConstraint("role IN ('admin', 'user')", name="chk_users_role"),
+        CheckConstraint("username ~ '^[a-z0-9][a-z0-9._+@-]{1,63}$'", name="chk_users_username"),
+    )
+    user_id = Column(Integer, primary_key=True, autoincrement=True)
+    username = Column(String(64), nullable=False, unique=True)
+    display_name = Column(String(128), nullable=False)
+    password_hash = Column(Text, nullable=False)
+    role = Column(String(10), nullable=False, default="user")
+    is_active = Column(Boolean, nullable=False, default=True)
+    token_version = Column(Integer, nullable=False, default=0)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=text("NOW()"))
+    updated_at = Column(DateTime(timezone=True), nullable=False, server_default=text("NOW()"))
+    last_login_at = Column(DateTime(timezone=True))
+
+    def __repr__(self) -> str:
+        return f"<User id={self.user_id} username={self.username} role={self.role}>"
+
+
 class Dataset(Base):
     __tablename__ = "datasets"
     # CATATAN MODEL LAMA: `selected_satellites` dan `processing_level` tidak
@@ -955,8 +982,14 @@ class Dataset(Base):
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=text("NOW()"))
     updated_at = Column(DateTime(timezone=True), nullable=False, server_default=text("NOW()"))
     deleted_at = Column(DateTime(timezone=True))
+    # Pembuat dataset (migrasi 027). NULL = dataset lama / LIVE_AREA: hanya
+    # admin yang boleh mengelolanya (api/auth.py can_manage_dataset).
+    created_by = Column(Integer, ForeignKey("users.user_id", ondelete="SET NULL"))
 
     region = relationship("RegionOfInterest", back_populates="datasets")
+    # lazy="selectin": kartu catalog menampilkan nama pembuat untuk tiap baris;
+    # satu query tambahan untuk seluruh halaman, bukan satu per kartu.
+    creator = relationship("User", lazy="selectin")
     jobs = relationship("DatasetJob", back_populates="dataset", cascade="all, delete-orphan")
     products = relationship("DataProduct", back_populates="dataset")
     # delete-orphan: baris konfigurasi tidak punya arti tanpa datasetnya.
@@ -1507,7 +1540,7 @@ class DatabaseClient:
         )
         return dataset
 
-    def get_last_dataset_config(self) -> dict:
+    def get_last_dataset_config(self, created_by: int | None = None) -> dict:
         """Konfigurasi dataset terakhir yang dibuat, untuk tombol "Pakai Config
         Sebelumnya" (DOCS/DECISIONS.md D13, DOCS/INTERFACE.md GET
         /api/datasets/last-config).
@@ -1527,9 +1560,13 @@ class DatabaseClient:
             route API menerjemahkannya jadi 404.
         """
         with self.session() as sess:
+            stmt = select(Dataset).where(Dataset.deleted_at.is_(None))
+            # created_by diisi: "config terakhir SAYA" -- user lain tidak
+            # perlu melihat (atau tanpa sengaja memakai ulang) config orang lain.
+            if created_by is not None:
+                stmt = stmt.where(Dataset.created_by == created_by)
             dataset = sess.scalar(
-                select(Dataset)
-                .where(Dataset.deleted_at.is_(None))
+                stmt
                 # dataset_id sebagai pemecah seri: dua dataset bisa dibuat pada
                 # timestamp yang sama, dan "terakhir" harus deterministik.
                 .order_by(Dataset.created_at.desc(), Dataset.dataset_id.desc())

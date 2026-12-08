@@ -1,0 +1,7 @@
+# Berkas yang dieksekusi di container Linux harus ber-LF. Dengan
+# core.autocrlf=true (default Git for Windows) mereka ter-checkout CRLF, dan
+# `sh` lalu gagal dengan "$'\r': command not found".
+*.sh            text eol=lf
+Dockerfile      text eol=lf
+docker-compose.yml text eol=lf
+.dockerignore   text eol=lf

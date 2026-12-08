@@ -50,6 +50,8 @@ from reportlab.platypus import (
 from reportlab.platypus.tableofcontents import TableOfContents
 
 from etl import folder_manager as fm
+from etl.atomic_write import atomic_path
+from etl.keyed_lock import KeyedLocks
 from etl import report_forecast as rf
 from etl import report_stats as rs
 from etl.dataset_manager import DatasetManager
@@ -57,7 +59,21 @@ from etl.database_client import DatabaseClient
 
 logger = logging.getLogger(__name__)
 
+# Lihat ReportGenerator.generate: satu pembuatan laporan per dataset sekaligus.
+_GENERATE_LOCKS = KeyedLocks()
+
 REPORT_VERSION = "2.0"
+
+# Audiens laporan (?audience=...). "engineer" = laporan 11-section asli
+# (default, nama file report_*.pdf dipertahankan supaya cache lama tetap
+# valid); "analyst" -> etl/report_analyst.py; "weather" -> etl/report_weather.py.
+AUDIENCES = ("engineer", "analyst", "weather")
+AUDIENCE_TITLES = {"engineer": "Engineering Report", "analyst": "Data Analyst Report",
+                   "weather": "Weather Monitoring Bulletin"}
+
+
+def _report_prefix(audience: str) -> str:
+    return "report" if audience == "engineer" else f"report-{audience}"
 
 # Kategorikal, urutan tetap (colorblind-friendly). Entitas -> warna tetap.
 _CHART_COLORS = ["#4C72B0", "#DD8452", "#55A868", "#C44E52"]
@@ -189,6 +205,7 @@ class _ReportContext:
     root: Path
     stats: rs.ReportStats | None = None
     charts: list[str] = field(default_factory=list)
+    generated_at: datetime | None = None
     issues: list[dict] = field(default_factory=list)
     scores: dict = field(default_factory=dict)
     forecasts: list = field(default_factory=list)
@@ -198,11 +215,23 @@ class ReportGenerator:
     """`ReportGenerator(dataset_id, db).generate()` -> path ke PDF yang dibuat.
     File JSON (Section 10) ditulis di sebelahnya dengan stem yang sama."""
 
-    def __init__(self, dataset_id: int, db: DatabaseClient):
+    def __init__(self, dataset_id: int, db: DatabaseClient, audience: str = "engineer"):
+        if audience not in AUDIENCES:
+            raise ReportGenerationError(f"Unknown report audience {audience!r}; expected one of {AUDIENCES}")
         self.dataset_id = dataset_id
         self.db = db
+        self.audience = audience
 
     def generate(self, force: bool = False) -> Path:
+        # Satu laporan per dataset dalam satu waktu. Endpoint API berjalan di
+        # threadpool, jadi dua klik "Report" untuk dataset yang sama bisa
+        # bersamaan: tanpa kunci keduanya membangun PDF (berat, menit-an) dan
+        # yang kedua bisa membaca PDF pertama yang masih separuh ditulis sebagai
+        # cache. Dengan kunci, permintaan kedua menunggu lalu memakai cache-nya.
+        with _GENERATE_LOCKS.hold(self.dataset_id):
+            return self._generate_locked(force)
+
+    def _generate_locked(self, force: bool) -> Path:
         info = DatasetManager(self.db).get_dataset(self.dataset_id)
         if info is None:
             raise ReportGenerationError(f"Dataset {self.dataset_id} not found")
@@ -226,13 +255,21 @@ class ReportGenerator:
             )
             ctx.stats = rs.collect(self.db, self.dataset_id, info)
             timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-            out_path = reports_dir / f"report_{timestamp}.pdf"
-            summary = self._build_pdf(ctx, out_path)
-            payload = _json_summary(ctx)
-            payload["report_metadata"]["implementation"] = summary
-            out_path.with_suffix(".json").write_text(
-                json.dumps(payload, indent=2, default=str, ensure_ascii=False), encoding="utf-8",
-            )
+            out_path = reports_dir / f"{_report_prefix(self.audience)}_{timestamp}.pdf"
+            # PDF dan JSON ditulis ke berkas sementara lalu dipindahkan utuh.
+            # Dulu PDF ditulis langsung ke report_*.pdf: bila pembuatan gagal di
+            # tengah jalan, berkas separuh jadi itu tertinggal dan _find_cached
+            # menyajikannya sebagai laporan terbaru. JSON dipindahkan lebih dulu
+            # supaya PDF tidak pernah muncul tanpa pasangan JSON-nya.
+            with atomic_path(out_path) as tmp_pdf:
+                summary = self._build_pdf(ctx, tmp_pdf)
+                payload = self._json_payload(ctx)
+                payload["report_metadata"]["implementation"] = summary
+                with atomic_path(out_path.with_suffix(".json")) as tmp_json:
+                    tmp_json.write_text(
+                        json.dumps(payload, indent=2, default=str, ensure_ascii=False),
+                        encoding="utf-8",
+                    )
         except ReportGenerationError:
             raise
         except Exception as exc:  # isolasi: kegagalan chart/PDF tidak boleh crash caller
@@ -249,7 +286,8 @@ class ReportGenerator:
         Kita cache seluruh PDF, bukan cuma chart-nya -- lebih sederhana dan
         sama efeknya untuk kasus penggunaan ini (klik ulang tombol tanpa
         ada job baru selesai)."""
-        existing = sorted(reports_dir.glob("report_*.pdf"))
+        # "report_*" tidak cocok dengan "report-analyst_*"/"report-weather_*".
+        existing = sorted(reports_dir.glob(f"{_report_prefix(self.audience)}_*.pdf"))
         if not existing:
             return None
         latest = existing[-1]
@@ -654,33 +692,76 @@ class ReportGenerator:
 
     # -- PDF assembly -------------------------------------------------------
 
+    def _prepare(self, ctx: _ReportContext) -> None:
+        """Bahan bersama semua audiens: isu otomatis, skor, prakiraan."""
+        ctx.issues = _collect_issues(ctx)
+        ctx.issues.extend(self._coverage_audit_issues(ctx.dataset["name"]))
+        ctx.scores = _compute_scores(ctx)
+        try:
+            ctx.forecasts = rf.build_forecasts(ctx.stats)
+        except Exception:  # prakiraan opsional: kegagalannya tidak boleh menggagalkan laporan
+            logger.exception("[report] prakiraan gagal untuk dataset %s", self.dataset_id)
+            ctx.forecasts = []
+
+    def _audience_module(self):
+        if self.audience == "analyst":
+            from etl import report_analyst as mod
+        elif self.audience == "weather":
+            from etl import report_weather as mod
+        else:
+            return None
+        return mod
+
+    def _json_payload(self, ctx: _ReportContext) -> dict:
+        mod = self._audience_module()
+        return mod.json_summary(ctx) if mod else _json_summary(ctx)
+
     def _build_pdf(self, ctx: _ReportContext, out_path: Path) -> dict:
         S = _styles()
         ds = ctx.dataset
         st = ctx.stats
         generated_at = datetime.now(timezone.utc)
+        ctx.generated_at = generated_at
+        title = AUDIENCE_TITLES[self.audience]
 
         doc = _ReportDocTemplate(
             str(out_path),
             pagesize=A4,
             leftMargin=0.75 * inch, rightMargin=0.75 * inch,
             topMargin=0.9 * inch, bottomMargin=0.8 * inch,
-            title=f"Orbit-U DataLab Report - {ds['name']}",
+            title=f"Orbit-U DataLab {title} - {ds['name']}",
             author="Orbit-U DataLab Report Engine",
         )
-        page_decorator = _make_page_decorator(ds["name"], generated_at, _FONTS["body"])
+        page_decorator = _make_page_decorator(ds["name"], generated_at, _FONTS["body"],
+                                              None if self.audience == "engineer" else title)
 
         chart_dir = ctx.root / "reports" / "_charts"
         chart_dir.mkdir(parents=True, exist_ok=True)
-        ctx.issues = _collect_issues(ctx)
-        ctx.issues.extend(self._coverage_audit_issues(ds["name"]))
-        ctx.scores = _compute_scores(ctx)
-        try:
-            ctx.forecasts = rf.build_forecasts(st)
-        except Exception:  # prakiraan opsional: kegagalannya tidak boleh menggagalkan laporan
-            logger.exception("[report] prakiraan gagal untuk dataset %s", self.dataset_id)
-            ctx.forecasts = []
+        self._prepare(ctx)
 
+        mod = self._audience_module()
+        story: list = mod.build_story(self, ctx, S) if mod else self._engineer_story(ctx, S, generated_at, chart_dir)
+
+        try:
+            doc.multiBuild(story, onFirstPage=page_decorator, onLaterPages=page_decorator)
+        except Exception as exc:
+            raise ReportGenerationError(f"Failed to build the PDF: {exc}") from exc
+
+        total_pages = doc.page
+        pages = {}
+        for i, (sec_title, start) in enumerate(doc.section_pages):
+            end = doc.section_pages[i + 1][1] if i + 1 < len(doc.section_pages) else total_pages + 1
+            pages[sec_title] = max(end - start, 1)
+        return {
+            "audience": self.audience,
+            "total_pages": total_pages,
+            "pages_per_section": pages,
+            "queries": st.queries,
+            "charts": ctx.charts,
+        }
+
+    def _engineer_story(self, ctx: _ReportContext, S, generated_at, chart_dir) -> list:
+        ds = ctx.dataset
         story: list = []
         self._section_cover(story, ctx, S, generated_at)
         self._section_config(story, ctx, S)
@@ -696,23 +777,7 @@ class ReportGenerator:
         self._section_quality(story, ctx, S, chart_dir)
         self._section_outlook(story, ctx, S)
         self._section_json(story, ctx, S)
-
-        try:
-            doc.multiBuild(story, onFirstPage=page_decorator, onLaterPages=page_decorator)
-        except Exception as exc:
-            raise ReportGenerationError(f"Failed to build the PDF: {exc}") from exc
-
-        total_pages = doc.page
-        pages = {}
-        for i, (title, start) in enumerate(doc.section_pages):
-            end = doc.section_pages[i + 1][1] if i + 1 < len(doc.section_pages) else total_pages + 1
-            pages[title] = max(end - start, 1)
-        return {
-            "total_pages": total_pages,
-            "pages_per_section": pages,
-            "queries": st.queries,
-            "charts": ctx.charts,
-        }
+        return story
 
     # -- Section 1 ------------------------------------------------------------
 
@@ -761,21 +826,7 @@ class ReportGenerator:
                 story.append(Paragraph(f"⚠ <b>[{i['severity']}] {_SOURCE_LABEL.get(i['source'], i['source'])}</b>: "
                                        f"{_e(i['title'])}", S.bullet))
         story.append(PageBreak())
-
-        toc_heading = ParagraphStyle("TOCPageHeading", parent=S.section)  # tidak dilacak afterFlowable
-        story.append(Paragraph("Table of Contents", toc_heading))
-        toc = TableOfContents()
-        toc.levelStyles = [
-            ParagraphStyle("TOCLevel0", fontName=_FONTS["bold"], fontSize=9.5, leading=12, spaceBefore=5),
-            ParagraphStyle("TOCLevel1", fontName=_FONTS["body"], fontSize=8.2, leading=10.5, leftIndent=16),
-        ]
-        toc.tableStyle = TableStyle([
-            ("VALIGN", (0, 0), (-1, -1), "TOP"),
-            ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0),
-            ("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
-        ])
-        story.append(toc)
-        story.append(PageBreak())
+        _toc_flowables(story, S)
 
     # -- Section 2 ------------------------------------------------------------
 
@@ -2726,6 +2777,13 @@ def _table(rows: list[list], col_widths: list[float], S: _Styles | None = None) 
     return t
 
 
+def _hdr(cells: list) -> list:
+    """Baris header tabel yang bisa membungkus teks (Paragraph putih tebal) --
+    dipakai laporan analyst/weather supaya judul kolom tidak terpotong."""
+    style = ParagraphStyle("HeaderCell", fontName=_FONTS["bold"], fontSize=7.6, leading=9.2, textColor=colors.white)
+    return [Paragraph(_e(str(c)), style) for c in cells]
+
+
 def _fit_widths(widths: list[float]) -> list[float]:
     total = sum(widths)
     if total > _TEXT_W:
@@ -2746,14 +2804,53 @@ def _kv_table(pairs: list[tuple[str, str]], S: _Styles) -> Table:
     return t
 
 
-def _make_page_decorator(dataset_name: str, generated_at: datetime, font: str = "Helvetica"):
+def _toc_flowables(story: list, S: _Styles) -> None:
+    """Halaman daftar isi otomatis (butuh multiBuild; lihat _ReportDocTemplate)."""
+    toc_heading = ParagraphStyle("TOCPageHeading", parent=S.section)  # tidak dilacak afterFlowable
+    story.append(Paragraph("Table of Contents", toc_heading))
+    toc = TableOfContents()
+    toc.levelStyles = [
+        ParagraphStyle("TOCLevel0", fontName=_FONTS["bold"], fontSize=9.5, leading=12, spaceBefore=5),
+        ParagraphStyle("TOCLevel1", fontName=_FONTS["body"], fontSize=8.2, leading=10.5, leftIndent=16),
+    ]
+    toc.tableStyle = TableStyle([
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+        ("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+    ])
+    story.append(toc)
+    story.append(PageBreak())
+
+
+def _audience_cover(story: list, ctx, S: _Styles, title: str) -> None:
+    """Kepala halaman pertama laporan analyst/weather: identitas dataset singkat."""
+    ds, st = ctx.dataset, ctx.stats
+    sources = sorted(ds.get("sources", {}).keys())
+    story.append(Paragraph(title, S.title))
+    story.append(Spacer(1, 0.08 * inch))
+    story.append(Paragraph(f"Dataset: &ldquo;{_e(ds['name'])}&rdquo;", S.cover_subtitle))
+    story.append(Spacer(1, 0.1 * inch))
+    b = _bbox_bounds(ds.get("bbox_wkt"))
+    story.append(_kv_table([
+        ("Location", ds.get("location_label") or "-"),
+        ("Area of interest", f"{_bbox_area_km2(b):,.0f} km² (bounding box)" if b else "-"),
+        ("Period", f"{ds.get('date_start')} to {ds.get('date_end')} ({st.period_days} days)"),
+        ("Sources", ", ".join(_SOURCE_LABEL.get(s, s) for s in sources) or "-"),
+        ("Generated", f"{ctx.generated_at:%Y-%m-%d %H:%M UTC}" if ctx.generated_at else "-"),
+    ], S))
+    story.append(Spacer(1, 0.15 * inch))
+
+
+def _make_page_decorator(dataset_name: str, generated_at: datetime, font: str = "Helvetica",
+                         audience_title: str | None = None):
     """Header/footer (report.md, "Header/Footer: Page number, dataset name,
     generation date") -- digambar lewat canvas langsung."""
     def _decorate(canvas, doc):
         canvas.saveState()
         canvas.setFont(font, 8)
         canvas.setFillColor(colors.grey)
-        canvas.drawString(0.75 * inch, A4[1] - 0.55 * inch, f"Orbit-U DataLab — {dataset_name}")
+        head = f"Orbit-U DataLab — {dataset_name}" + (f" · {audience_title}" if audience_title else "")
+        canvas.drawString(0.75 * inch, A4[1] - 0.55 * inch, head)
         canvas.drawRightString(A4[0] - 0.75 * inch, A4[1] - 0.55 * inch, f"Generated {generated_at:%Y-%m-%d}")
         canvas.setStrokeColor(colors.HexColor("#DDDDDD"))
         canvas.line(0.75 * inch, A4[1] - 0.62 * inch, A4[0] - 0.75 * inch, A4[1] - 0.62 * inch)

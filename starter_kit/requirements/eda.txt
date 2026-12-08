@@ -1,0 +1,2 @@
+# Exploratory analysis: decomposition, stationarity tests, autocorrelation.
+statsmodels>=0.14

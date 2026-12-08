@@ -1,84 +1,726 @@
-/* web/landing.css — Home page layout only. Colors, glass panels, buttons and the
-   navbar come from style.css so Home matches the app. One screen, no scrolling:
-   headline + compact actions on top, the three satellite sources below. */
+/* web/landing.css — Home page only. Colors, glass panels (.panel), buttons
+   (.btn) and the navbar come from style.css so Home matches the app. */
 
-/* style.css disables pointer-events on body (so drags reach the map); on Home the
-   map is decoration only, so content may receive clicks & selection. */
-.lp, .lp-footer { pointer-events: auto; }
+:root {
+  --sat-s1: #00F0FF;
+  --sat-modis: #F0A63C;
+  --sat-gpm: #9D8CFF;
+  --lp-max: 1180px;
+  --lp-gutter: 28px;
+}
 
-/* Map is dimmed evenly so text does not compete with map labels. */
-body.landing #bgOverlay {
+/* style.css turns pointer-events off on html/body so drags reach the app's
+   background map. Home has no such map, so the whole page is interactive. */
+html:has(body.landing) { pointer-events: auto; scroll-behavior: smooth; scrollbar-gutter: stable; }
+body.landing {
+  pointer-events: auto;
   background:
-    radial-gradient(circle at 15% -10%, rgba(0,240,255,0.10), transparent 45%),
-    linear-gradient(180deg, rgba(6,9,16,0.70), rgba(6,9,16,0.82));
+    radial-gradient(1200px 700px at 78% 8%, rgba(0,240,255,0.10), transparent 60%),
+    radial-gradient(900px 600px at 0% 40%, rgba(157,140,255,0.07), transparent 60%),
+    var(--ink);
+  overflow-x: hidden;
+}
+body.landing main.lp {
+  max-width: var(--lp-max);
+  padding: 0 var(--lp-gutter);
+  pointer-events: auto;
+  /* The globe canvas bleeds past its box on purpose; clip (not hidden) keeps
+     the page from scrolling sideways without breaking position: sticky. */
+  overflow-x: clip;
+}
+/* Faint star field behind everything, pure CSS. */
+body.landing::before {
+  content: ''; position: fixed; inset: 0; z-index: -1; pointer-events: none; opacity: 0.5;
+  background-image:
+    radial-gradient(1px 1px at 12% 18%, #fff 50%, transparent 51%),
+    radial-gradient(1px 1px at 72% 12%, #fff 50%, transparent 51%),
+    radial-gradient(1px 1px at 38% 62%, #cfe 50%, transparent 51%),
+    radial-gradient(1px 1px at 88% 48%, #fff 50%, transparent 51%),
+    radial-gradient(1px 1px at 22% 84%, #fff 50%, transparent 51%),
+    radial-gradient(1px 1px at 58% 92%, #cfe 50%, transparent 51%),
+    radial-gradient(1.5px 1.5px at 92% 82%, #fff 50%, transparent 51%),
+    radial-gradient(1.5px 1.5px at 6% 52%, #fff 50%, transparent 51%);
+  background-size: 640px 640px;
 }
 
-body.landing { display: flex; flex-direction: column; min-height: 100vh; }
-main.lp {
-  flex: 1;
-  width: 100%;
-  max-width: 1120px;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 48px;
-  padding-bottom: 24px;
+.lp-skip {
+  position: absolute; left: 12px; top: -48px; z-index: 100;
+  background: var(--cyan); color: var(--ink); padding: 8px 14px; border-radius: 8px; font-weight: 600;
 }
+.lp-skip:focus { top: 12px; }
 
-/* ---- Headline & actions ---- */
-.lp-hero { max-width: 720px; }
+/* ---------------- Navbar (Home: always expanded) ---------------- */
+body.landing .floatnav { max-width: 1080px; gap: 20px; cursor: default; padding: 8px 10px 8px 10px; }
+body.landing .brand-text, body.landing .floatnav-tabs, body.landing .nav-auth { opacity: 1; }
+/* style.css widens the app's navbar on hover/focus to 920px with a 26px gap; that
+   rule is more specific than the one above, so on Home (which also carries the
+   status and the ID/EN button) hovering shrank the bar and clipped the button
+   off its right end. Keep the same width and gap in every state. */
+@media (min-width: 901px) {
+  body.landing .floatnav-zone:hover .floatnav,
+  body.landing .floatnav:focus-within,
+  body.landing .floatnav.expanded { max-width: 1080px; gap: 20px; }
+}
+.floatnav-brand { color: var(--text); }
+.lp-lang {
+  flex-shrink: 0; font-family: var(--font-mono); font-size: 12px; font-weight: 600; letter-spacing: 0.08em;
+  color: var(--text-dim); background: transparent; border: 1px solid var(--hairline);
+  border-radius: 999px; padding: 6px 11px; cursor: pointer; transition: color .15s, border-color .15s;
+}
+.lp-lang:hover { color: var(--cyan); border-color: rgba(0,240,255,0.5); }
+
+/* ---------------- Shared type ---------------- */
+.lp-kicker {
+  display: inline-flex; align-items: center; gap: 10px; margin: 0 0 18px;
+  font-family: var(--font-mono); font-size: 12px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--cyan);
+}
 .lp-h1 {
-  font-family: var(--font-mono);
-  font-size: clamp(28px, 4vw, 48px);
-  line-height: 1.12;
-  margin: 0 0 18px;
-  color: var(--text);
+  font-family: var(--font-mono); font-weight: 700; letter-spacing: -0.02em;
+  font-size: clamp(36px, 5.6vw, 68px); line-height: 1.04; margin: 0 0 22px; color: var(--text);
 }
 .lp-h1 span { color: var(--cyan); }
-.lp-lead { font-size: 16px; line-height: 1.65; color: var(--text); opacity: 0.85; margin: 0 0 26px; max-width: 620px; }
-.lp-cta { display: flex; flex-wrap: wrap; gap: 10px; }
-.lp-cta .btn { padding: 11px 20px; font-size: 13px; }
+.lp-h2 {
+  font-family: var(--font-mono); font-weight: 700; letter-spacing: -0.01em;
+  font-size: clamp(26px, 3.2vw, 40px); line-height: 1.15; margin: 0 0 14px; color: var(--text);
+}
+.lp-lead { font-size: 18px; line-height: 1.65; color: var(--text-dim); margin: 0 0 32px; max-width: 560px; }
+.lp-section-lead { font-size: 16px; line-height: 1.7; color: var(--text-dim); margin: 0; max-width: 640px; }
 .lp-pulse {
-  display: inline-block; width: 7px; height: 7px; border-radius: 50%;
-  background: var(--cyan); box-shadow: 0 0 8px var(--cyan);
-  animation: lp-pulse 1.6s ease-in-out infinite;
+  display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+  background: var(--cyan); box-shadow: 0 0 10px var(--cyan); animation: lp-pulse 1.8s ease-in-out infinite;
 }
-@keyframes lp-pulse { 50% { opacity: 0.3; } }
+@keyframes lp-pulse { 50% { opacity: 0.25; transform: scale(0.8); } }
 
-/* ---- Three satellite sources ---- */
-.lp-sources { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
-.lp-src { padding: 22px 24px; }
-.lp-src-s1 { --sat: var(--cyan); }
-.lp-src-modis { --sat: var(--amber); }
-.lp-src-gpm { --sat: #35D0C0; }
-.lp-src-kind { margin: 0 0 6px; font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--sat); }
-.lp-src-name { margin: 0 0 8px; font-family: var(--font-mono); font-size: 22px; font-weight: 700; color: var(--text); }
-.lp-src-desc { margin: 0 0 16px; font-size: 14px; line-height: 1.6; color: var(--text); opacity: 0.8; }
-.lp-specs { display: flex; gap: 28px; margin: 0; padding-top: 14px; border-top: 1px solid var(--glass-border); }
-.lp-specs dt { font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase; opacity: 0.6; }
-.lp-specs dd { margin: 2px 0 0; font-family: var(--font-mono); font-size: 14px; font-weight: 600; color: var(--text); }
+.lp-cta { display: flex; flex-wrap: wrap; gap: 12px; }
+.lp-btn-lg { padding: 14px 24px; font-size: 14px; border-radius: 10px; }
+.btn-primary.lp-btn-lg { box-shadow: 0 0 0 0 rgba(0,240,255,0.5); transition: box-shadow .25s, transform .1s; }
+.btn-primary.lp-btn-lg:hover { box-shadow: 0 0 28px rgba(0,240,255,0.45); }
 
+/* ---------------- Hero ---------------- */
+.lp-hero {
+  min-height: 100svh;
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); align-items: center; gap: 24px;
+  padding: 110px 0 40px;
+}
+.lp-hero-copy { position: relative; z-index: 2; }
+.lp-globe-wrap { position: relative; aspect-ratio: 1; width: 100%; max-width: 680px; justify-self: center; }
+.lp-globe { position: absolute; inset: -6%; opacity: 0; transition: opacity 1.2s ease; cursor: grab; }
+.lp-globe:active { cursor: grabbing; }
+.lp-globe.ready { opacity: 1; }
+/* Shown until WebGL is ready, and kept when WebGL is unavailable. */
+.lp-globe-poster {
+  position: absolute; inset: 12%; border-radius: 50%;
+  background:
+    radial-gradient(circle at 35% 30%, rgba(0,240,255,0.25), transparent 45%),
+    radial-gradient(circle at 50% 50%, #0E1A30 55%, #08101F 70%);
+  box-shadow: 0 0 80px rgba(0,240,255,0.18), inset -30px -40px 80px rgba(0,0,0,0.6);
+  transition: opacity 1.2s ease;
+}
+.lp-globe-wrap.has-globe .lp-globe-poster { opacity: 0; }
+
+.lp-sat-marker { position: relative; pointer-events: none; transform: translate(-50%, -50%); }
+.lp-sat-marker i {
+  display: block; width: 10px; height: 10px; border-radius: 50%;
+  background: var(--c); box-shadow: 0 0 0 3px rgba(10,14,26,0.6), 0 0 14px 3px var(--c);
+}
+.lp-sat-marker span {
+  position: absolute; left: 14px; top: -5px; white-space: nowrap;
+  font: 600 11px/1 var(--font-mono); color: var(--c); text-shadow: 0 0 6px rgba(0,0,0,0.9);
+}
+
+
+/* ---------------- Stats ---------------- */
+.lp-stats {
+  display: grid; grid-template-columns: repeat(4, 1fr);
+  border-top: 1px solid var(--glass-border); border-bottom: 1px solid var(--glass-border);
+}
+.lp-stat { padding: 28px 20px; display: flex; flex-direction: column; gap: 6px; }
+.lp-stat + .lp-stat { border-left: 1px solid var(--glass-border); }
+.lp-stat-num { font: 700 clamp(28px, 3vw, 38px)/1 var(--font-mono); color: var(--text); font-variant-numeric: tabular-nums; }
+.lp-stat-label { font-size: 13px; color: var(--text-dim); }
+
+/* ---------------- Sections ---------------- */
+.lp-section { padding: 120px 0 0; }
+.lp-section-head { margin-bottom: 48px; max-width: 720px; }
+
+.lp-sample-note {
+  margin: 22px 0 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
+  font: 12px/1.5 var(--font-mono); color: var(--text-dim);
+}
+.lp-sample-tag { font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; font-size: 11px; color: var(--sat-s1); }
+
+.lp-sources { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; align-items: stretch; }
+/* Card colour follows the satellite's colour on the hero globe (--sat). */
+.lp-src {
+  position: relative; display: flex; flex-direction: column; overflow: hidden; border-radius: 16px;
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--sat) 7%, transparent), transparent 55%),
+    rgba(10,14,26,0.72);
+  border: 1px solid color-mix(in srgb, var(--sat) 35%, transparent);
+  box-shadow: 0 10px 40px rgba(0,0,0,0.35);
+  transition: border-color .3s, box-shadow .3s, transform .3s;
+}
+.lp-src:hover {
+  border-color: color-mix(in srgb, var(--sat) 75%, transparent);
+  box-shadow: 0 10px 40px rgba(0,0,0,0.35), 0 0 42px color-mix(in srgb, var(--sat) 28%, transparent);
+  transform: translateY(-3px);
+}
+/* isolation: Leaflet panes use z-index 400+; contained here so they never paint over the fixed navbar. */
+.lp-src-sample { position: relative; isolation: isolate; margin: 0; aspect-ratio: 1000 / 770; overflow: hidden; background: #070b14; }
+.lp-src-map { position: absolute; inset: 0; background: #3a3c40; pointer-events: none; }
+/* Esri Dark Gray is very dark at small sizes; lift it so land, coast and roads read. */
+.lp-src-map .leaflet-tile-pane, .lp-modal-map .leaflet-tile-pane { filter: brightness(1.7) contrast(1.1); }
+.lp-src-map .leaflet-control-attribution, .lp-modal-map .leaflet-control-attribution {
+  background: rgba(7,11,20,0.7); color: var(--text-dim); font: 9px/1.4 var(--font-sans); padding: 1px 6px;
+}
+.lp-src-map .leaflet-control-attribution a, .lp-modal-map .leaflet-control-attribution a { color: var(--text-dim); }
+.lp-src-map .leaflet-control-attribution { pointer-events: auto; top: 0; }
+.lp-src-map .leaflet-bottom.leaflet-right { top: 0; bottom: auto; }
+.lp-src-sample::after { /* fade map into the card */
+  content: ''; position: absolute; inset: auto 0 0 0; height: 40%; z-index: 450; pointer-events: none;
+  background: linear-gradient(180deg, transparent, rgba(10,14,26,0.92));
+}
+.lp-src-sample figcaption {
+  position: absolute; left: 14px; right: 14px; bottom: 12px; z-index: 500; pointer-events: none;
+  display: flex; justify-content: space-between; gap: 10px;
+  font: 11px/1.3 var(--font-mono); color: var(--text);
+}
+.lp-src-sample figcaption b { font-weight: 600; color: var(--sat); }
+.lp-src-body { flex: 1; padding: 20px 22px 18px; display: flex; flex-direction: column; }
+.lp-src-kind { margin: 0 0 6px; font: 600 11px/1 var(--font-mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--sat); }
+.lp-src-name { margin: 0 0 16px; font: 700 24px/1.2 var(--font-mono); color: var(--text); }
+.lp-src-desc { margin: 12px 0 14px; font-size: 14px; line-height: 1.65; color: var(--text-dim); }
+.lp-src-open {
+  margin-top: auto; align-self: flex-start; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 8px; padding: 9px 14px; border-radius: 8px;
+  font: 600 11px/1 var(--font-mono); letter-spacing: 0.12em; text-transform: uppercase;
+  color: var(--sat); background: color-mix(in srgb, var(--sat) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--sat) 40%, transparent);
+  transition: background .2s, border-color .2s;
+}
+.lp-src-open::after { content: '\2197'; font-size: 13px; }
+.lp-src-open:hover { background: color-mix(in srgb, var(--sat) 18%, transparent); border-color: var(--sat); }
+.lp-src { cursor: pointer; }
+
+/* ---------------- Source modal ---------------- */
+.lp-modal {
+  --sat: var(--cyan);
+  width: min(880px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); padding: 0; overflow: auto;
+  border-radius: 18px; color: var(--text); background: #0b1120;
+  border: 1px solid color-mix(in srgb, var(--sat) 55%, transparent);
+  box-shadow: 0 30px 80px rgba(0,0,0,0.6), 0 0 60px color-mix(in srgb, var(--sat) 22%, transparent);
+}
+.lp-modal::backdrop { background: rgba(4,7,14,0.72); backdrop-filter: blur(6px); }
+.lp-modal[open] { animation: lp-modal-in .28s cubic-bezier(.2,.7,.2,1); }
+@keyframes lp-modal-in { from { opacity: 0; transform: translateY(16px) scale(.98); } }
+.lp-modal-inner { position: relative; display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr); }
+/* Map sits inset from the modal border, with its own rounded corners. */
+.lp-modal-fig {
+  position: relative; isolation: isolate; margin: 14px 0 14px 14px; border-radius: 12px; overflow: hidden;
+  background: #070b14; aspect-ratio: 1000 / 770; align-self: center;
+  border: 1px solid color-mix(in srgb, var(--sat) 30%, transparent);
+}
+.lp-modal-map { position: absolute; inset: 0; background: #3a3c40; }  /* ~ Esri land tone, so tiles still loading do not flash black */
+.lp-modal-map .leaflet-top.leaflet-left { top: 48px; }
+.lp-modal-map .leaflet-control-zoom a { background: rgba(10,14,26,0.85); color: var(--text); border-color: var(--hairline); }
+.lp-opacity {
+  position: absolute; z-index: 500; left: 12px; top: 12px; display: flex; align-items: center; gap: 10px;
+  padding: 7px 12px; border-radius: 999px; background: rgba(7,11,20,0.8); border: 1px solid var(--hairline);
+  font: 600 10px/1 var(--font-mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-dim);
+}
+.lp-opacity input { width: 110px; accent-color: var(--sat); }
+.lp-modal-fig figcaption {
+  position: absolute; left: 0; right: 0; bottom: 0; padding: 30px 16px 14px; z-index: 500; pointer-events: none;
+  display: flex; justify-content: space-between; gap: 10px; font: 11px/1.3 var(--font-mono);
+  background: linear-gradient(180deg, transparent, rgba(7,11,20,0.95));
+}
+.lp-modal-fig figcaption b { color: var(--sat); font-weight: 600; }
+.lp-modal-body { padding: 36px 34px 30px; display: flex; flex-direction: column; }
+.lp-modal-title { margin: 0 0 6px; font: 700 clamp(26px, 3vw, 34px)/1.15 var(--font-mono); }
+.lp-modal-body .lp-src-desc { font-size: 15px; margin: 12px 0 24px; }
+.lp-modal-body .lp-specs { gap: 0; display: grid; grid-template-columns: repeat(3, 1fr); border-top: 1px solid var(--glass-border); border-bottom: 1px solid var(--glass-border); }
+.lp-modal-body .lp-specs > div { padding: 16px 0; }
+.lp-modal-body .lp-specs > div + div { padding-left: 16px; border-left: 1px solid var(--glass-border); }
+.lp-modal-body .lp-specs dd { font-size: 16px; color: var(--sat); }
+.lp-modal-sample { margin: auto 0 0; padding-top: 22px; font: 12px/1.6 var(--font-mono); color: var(--text-dim); }
+.lp-modal-close {
+  position: absolute; top: 12px; right: 12px; width: 36px; height: 36px; border-radius: 50%; cursor: pointer;
+  font-size: 22px; line-height: 1; color: var(--text); background: rgba(10,14,26,0.8);
+  border: 1px solid var(--hairline);
+}
+.lp-modal-close:hover { border-color: var(--sat); color: var(--sat); }
+body.lp-modal-open { overflow: hidden; }
+@media (max-width: 720px) {
+  .lp-modal-inner { grid-template-columns: 1fr; }
+  .lp-modal-fig { margin: 12px 12px 0; }
+  .lp-modal-body { padding: 22px 20px 22px; }
+}
+@media (prefers-reduced-motion: reduce) { .lp-modal[open] { animation: none; } }
+.lp-specs { display: flex; gap: 22px; margin: 0; flex-wrap: wrap; }
+.lp-src-live-title {
+  margin: 0 0 10px; display: flex; align-items: center; gap: 8px;
+  font: 600 10px/1 var(--font-mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--text-dim);
+}
+.lp-src-live-title .lp-pulse { width: 6px; height: 6px; background: var(--sat); box-shadow: 0 0 8px var(--sat); }
+.lp-src-live-src { letter-spacing: 0.04em; text-transform: none; font-weight: 400; }
+.lp-src-live { margin-bottom: 16px; }
+.lp-src-live ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.lp-src-live li { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; align-items: center; gap: 10px; font: 12px/1.2 var(--font-mono); color: var(--text); }
+.lp-src-live li i { width: 8px; height: 8px; border-radius: 50%; background: var(--c); box-shadow: 0 0 8px var(--c); }
+.lp-src-live li em { font-style: normal; color: var(--text-dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.lp-specs dt { font: 10px/1 var(--font-mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--text-dim); }
+.lp-specs dd { margin: 6px 0 0; font: 600 14px/1 var(--font-mono); color: var(--text); }
+
+/* ---------------- Pipeline scroll story ---------------- */
+/* Animatable custom properties so step changes ease instead of snapping. */
+@property --amp  { syntax: '<length>'; inherits: true; initial-value: 0px; }
+@property --glow { syntax: '<number>'; inherits: true; initial-value: 0.25; }
+
+.lp-story-grid { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 56px; }
+.lp-story-visual { position: relative; }
+.lp-stage {
+  --k: 1;            /* layer spacing multiplier; smaller on phones */
+  --amp: 10px;       /* idle float amplitude */
+  --glow: 0.25;      /* layer edge glow strength */
+  --foot: 96px;      /* height reserved for file chip + progress */
+  position: sticky; top: 12vh; height: 76vh; min-height: 480px;
+  transition: --amp .8s ease, --glow .8s ease;
+}
+/* The scene fills the stage above the footer; the stack sits at its exact centre. */
+.lp-scene {
+  position: absolute; inset: 0 0 var(--foot) 0;
+  display: grid; place-items: center;
+  perspective: 1600px; perspective-origin: 50% 40%;
+}
+.lp-stack {
+  position: relative; width: min(300px, 62%); aspect-ratio: 1;
+  transform-style: preserve-3d; transform: rotateX(58deg) rotateZ(-40deg);
+  transition: transform 1.2s cubic-bezier(.65,0,.35,1);
+}
+
+/* Soft light pool under the stack: anchors it in space. */
+.lp-floor {
+  position: absolute; inset: -22%; border-radius: 50%; pointer-events: none;
+  background: radial-gradient(closest-side, rgba(0,240,255,0.22), rgba(0,240,255,0.06) 55%, transparent);
+  transform: translateZ(calc(-190px * var(--k)));
+  transition: transform 1.1s cubic-bezier(.3,1.25,.5,1), opacity .8s;
+}
+
+.lp-layer {
+  position: absolute; inset: 0; border-radius: 14px; overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--c) 75%, transparent);
+  box-shadow:
+    0 0 calc(60px * var(--glow)) color-mix(in srgb, var(--c) calc(var(--glow) * 100%), transparent),
+    inset 0 0 0 1px rgba(255,255,255,0.06);
+  transition: transform 1.1s cubic-bezier(.3,1.25,.5,1), opacity .6s, filter .8s;
+  transition-delay: calc(var(--i) * 70ms);
+  animation: lp-float 5.4s ease-in-out infinite;
+  animation-delay: calc(var(--i) * -1.8s);
+}
+@keyframes lp-float { 50% { translate: 0 0 var(--amp); } }
+
+/* Arrival: before the section is reached the layers are hidden (.lp-pre); on
+   entry (.lp-arrive) they drop in one by one, bottom to top, like scenes
+   being downlinked. lp-drop has no `to` keyframe, so it settles onto whatever
+   lp-float is doing underneath instead of jumping. */
+.lp-stage.lp-pre .lp-layer,
+.lp-stage.lp-pre .lp-floor { opacity: 0; }
+.lp-stage.lp-arrive .lp-floor { animation: lp-floor-in 1s ease-out both; }
+.lp-stage.lp-arrive .lp-layer {
+  --d: calc(0.25s + var(--i) * 0.45s);
+  animation:
+    lp-float 5.4s ease-in-out calc(var(--i) * -1.8s) infinite,
+    lp-drop 1s cubic-bezier(.2,.9,.25,1.12) var(--d) backwards;
+}
+.lp-stage.lp-arrive .lp-layer span { animation: lp-label-in .5s ease-out calc(var(--d) + .7s) backwards; }
+@keyframes lp-drop {
+  from { translate: 0 0 var(--drop, 420px); opacity: 0; filter: brightness(2.2) saturate(.4); }
+  60%  { opacity: 1; }
+}
+@keyframes lp-floor-in { from { opacity: 0; scale: .5; } }
+@keyframes lp-label-in { from { opacity: 0; transform: translateY(6px); } }
+
+/* Glass sheen that drifts across each layer. */
+.lp-layer::after {
+  content: ''; position: absolute; inset: -50%; pointer-events: none; z-index: 3;
+  background: linear-gradient(115deg, transparent 42%, rgba(255,255,255,0.12) 50%, transparent 58%);
+  animation: lp-sheen 7s ease-in-out infinite; animation-delay: calc(var(--i) * 0.6s);
+}
+@keyframes lp-sheen { 0%, 55% { transform: translateX(-60%); } 100% { transform: translateX(60%); } }
+
+.lp-layer span {
+  position: absolute; left: 10px; bottom: 8px; z-index: 4;
+  font: 600 10px/1 var(--font-mono); letter-spacing: 0.06em;
+  color: #fff; background: rgba(0,0,0,0.6); padding: 4px 7px; border-radius: 4px;
+  transition: opacity .5s;
+}
+/* Textures: SVG turbulence = radar speckle / optical patches; grid = rain cells. */
+.lp-layer-s1 {
+  --c: var(--sat-s1);
+  background:
+    radial-gradient(ellipse 38% 22% at 40% 58%, #04070d 60%, transparent 62%),
+    radial-gradient(ellipse 22% 30% at 68% 32%, #070b14 55%, transparent 58%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='200'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/%3E%3CfeColorMatrix values='0 0 0 0 .75 0 0 0 0 .78 0 0 0 0 .82 0 0 0 1.6 -.35'/%3E%3C/filter%3E%3Crect width='200' height='200' filter='url(%23n)'/%3E%3C/svg%3E"),
+    #3a4252;
+}
+.lp-layer-modis {
+  --c: var(--sat-modis);
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='300'%3E%3Cfilter id='m'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.012' numOctaves='3' seed='4'/%3E%3CfeColorMatrix values='0 0 0 0 .1 1.4 0 0 0 -.2 1.6 0 0 0 .1 0 0 0 0 1'/%3E%3C/filter%3E%3Crect width='300' height='300' filter='url(%23m)'/%3E%3C/svg%3E") center/cover,
+    #1d3b2a;
+}
+.lp-layer-gpm {
+  --c: var(--sat-gpm);
+  background:
+    linear-gradient(rgba(10,14,26,0.35) 1px, transparent 1px) 0 0/ 12.5% 12.5%,
+    linear-gradient(90deg, rgba(10,14,26,0.35) 1px, transparent 1px) 0 0/ 12.5% 12.5%,
+    radial-gradient(circle at 30% 35%, #c9b8ff 0 10%, #7d6bf0 20%, transparent 42%),
+    radial-gradient(circle at 72% 70%, #a796ff 0 8%, #5a49c8 22%, transparent 45%),
+    #1b1840;
+}
+/* Clouds over the optical layer: wiped away top-to-bottom by the Check scan. */
+.lp-layer-modis::before {
+  content: ''; position: absolute; inset: 0; z-index: 2;
+  background: radial-gradient(circle at 25% 30%, rgba(255,255,255,.88) 0 12%, transparent 26%),
+              radial-gradient(circle at 70% 65%, rgba(255,255,255,.82) 0 10%, transparent 24%);
+  clip-path: inset(0 0 0 0);
+  transition: clip-path 1.6s cubic-bezier(.45,0,.55,1);
+}
+/* Speckle over radar: cleared row by row as the Lee kernel passes in Clean. */
+.lp-layer-s1::before {
+  content: ''; position: absolute; inset: 0; z-index: 2; mix-blend-mode: overlay;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='s'%3E%3CfeTurbulence baseFrequency='2.4' numOctaves='1'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23s)'/%3E%3C/svg%3E");
+  clip-path: inset(0 0 0 0);
+  transition: clip-path .6s ease;
+}
+/* Hatched mask that replaces the clouds once they are flagged. */
+.lp-mask {
+  position: absolute; inset: 0; z-index: 1; opacity: 0; transition: opacity .6s .9s;
+  background: repeating-linear-gradient(45deg, rgba(255,90,110,.75) 0 2px, transparent 2px 7px);
+  -webkit-mask: radial-gradient(circle at 25% 30%, #000 0 17%, transparent 19%),
+                radial-gradient(circle at 70% 65%, #000 0 15%, transparent 17%);
+          mask: radial-gradient(circle at 25% 30%, #000 0 17%, transparent 19%),
+                radial-gradient(circle at 70% 65%, #000 0 15%, transparent 17%);
+}
+/* Reference grid that appears when everything snaps onto it. */
+.lp-grid {
+  position: absolute; inset: 0; z-index: 2; opacity: 0; transition: opacity .7s;
+  background:
+    linear-gradient(rgba(0,240,255,.55) 1px, transparent 1px) 0 0 / 12.5% 12.5%,
+    linear-gradient(90deg, rgba(0,240,255,.55) 1px, transparent 1px) 0 0 / 12.5% 12.5%;
+}
+.lp-scan {
+  position: absolute; left: 0; right: 0; top: -25%; height: 25%; z-index: 3; opacity: 0;
+  background: linear-gradient(180deg, transparent, rgba(0,240,255,0.65) 85%, #bffcff 100%);
+  transition: opacity .3s;
+}
+
+/* Quality badge floating beside the stack during Check. */
+.lp-qa {
+  position: absolute; top: 14%; right: 6%; margin: 0;
+  font: 600 12px/1 var(--font-mono); color: var(--text);
+  padding: 9px 12px; border-radius: 9px;
+  background: rgba(10,14,26,0.75); border: 1px solid rgba(0,240,255,0.45);
+  box-shadow: 0 0 24px rgba(0,240,255,0.18);
+  backdrop-filter: blur(6px);
+  opacity: 0; transform: translateY(10px) scale(.92);
+  transition: opacity .45s, transform .6s cubic-bezier(.3,1.4,.5,1);
+}
+.lp-qa b { color: var(--cyan); margin-right: 4px; }
+.lp-qa em { font-style: normal; color: #ff8a9a; }
+
+/* ---- Step 1: acquire. Raw, misaligned, far apart. ---- */
+.lp-stage[data-step="1"] { --amp: 12px; }
+.lp-stage[data-step="1"] .lp-layer-gpm   { transform: translate3d(calc(-36px * var(--k)), calc(-28px * var(--k)), calc(-120px * var(--k))) rotateZ(-7deg); }
+.lp-stage[data-step="1"] .lp-layer-modis { transform: translate3d(calc(10px * var(--k)), calc(-14px * var(--k)), 0) rotateZ(3deg); }
+.lp-stage[data-step="1"] .lp-layer-s1    { transform: translate3d(calc(34px * var(--k)), calc(30px * var(--k)), calc(120px * var(--k))) rotateZ(7deg); }
+
+/* ---- Steps 2–3: cleaned, still on their own grids. ---- */
+.lp-stage[data-step="2"] .lp-layer-gpm,   .lp-stage[data-step="3"] .lp-layer-gpm   { transform: translate3d(calc(-14px * var(--k)), calc(-10px * var(--k)), calc(-100px * var(--k))) rotateZ(-3deg); }
+.lp-stage[data-step="2"] .lp-layer-modis, .lp-stage[data-step="3"] .lp-layer-modis { transform: translate3d(calc(4px * var(--k)), calc(-6px * var(--k)), 0) rotateZ(1.5deg); }
+.lp-stage[data-step="2"] .lp-layer-s1,    .lp-stage[data-step="3"] .lp-layer-s1    { transform: translate3d(calc(14px * var(--k)), calc(12px * var(--k)), calc(100px * var(--k))) rotateZ(3deg); }
+/* ---- Step 2: clean. Each sensor corrected its own way (no scan line:
+   that belongs to Check). ---- */
+/* Radar: a 7×7 Lee kernel hops across the tile in a raster, 4×4 positions,
+   clearing speckle one row at a time; the whole layer smooths at the end. */
+.lp-kernel {
+  position: absolute; left: 0; top: 0; width: 25%; height: 25%; z-index: 4; opacity: 0;
+  display: grid; place-items: center; box-sizing: border-box;
+  font: 700 9px/1 var(--font-mono); font-style: normal; letter-spacing: .04em; color: #dffcff;
+  border: 2px solid var(--cyan); border-radius: 4px;
+  background:
+    linear-gradient(rgba(0,240,255,.35) 1px, transparent 1px) 0 0 / calc(100% / 7) calc(100% / 7),
+    linear-gradient(90deg, rgba(0,240,255,.35) 1px, transparent 1px) 0 0 / calc(100% / 7) calc(100% / 7),
+    rgba(0,240,255,.18);
+  box-shadow: 0 0 18px rgba(0,240,255,.7), inset 0 0 10px rgba(0,240,255,.4);
+}
+/* Smoothed radar revealed row by row behind the kernel. */
+.lp-smooth {
+  position: absolute; inset: 0; z-index: 2; pointer-events: none;
+  -webkit-backdrop-filter: blur(2px) contrast(1.25); backdrop-filter: blur(2px) contrast(1.25);
+  background: linear-gradient(rgba(0,240,255,.07), rgba(0,240,255,.07));
+  clip-path: inset(0 0 100% 0);
+  transition: clip-path .5s ease, opacity .6s;
+}
+.lp-stage:not([data-step="1"]) .lp-smooth { clip-path: inset(0 0 0 0); }
+.lp-stage[data-step="2"] .lp-smooth { transition: clip-path 1.6s steps(4, end) .3s; }
+.lp-stage:is([data-step="4"], [data-step="5"]) .lp-smooth { opacity: 0; }
+.lp-stage[data-step="2"] .lp-kernel {
+  animation:
+    lp-kx .4s steps(4, jump-none) .3s 4 both,
+    lp-ky 1.6s steps(4, jump-none) .3s both,
+    lp-kfade 1.75s linear .3s both;
+}
+@keyframes lp-kx { from { left: 0; } to { left: 75%; } }
+@keyframes lp-ky { from { top: 0; } to { top: 75%; } }
+@keyframes lp-kfade { 0% { opacity: 0; } 4%, 90% { opacity: 1; } 100% { opacity: 0; } }
+.lp-stage:not([data-step="1"]) .lp-layer-s1::before { clip-path: inset(100% 0 0 0); }
+.lp-stage[data-step="2"] .lp-layer-s1::before { transition: clip-path 1.6s steps(4, end) .3s; }
+.lp-stage:not([data-step="1"]) .lp-layer-s1 {
+  filter: blur(0.7px) contrast(1.3) brightness(0.98);
+}
+.lp-stage[data-step="2"] .lp-layer-s1 {
+  transition: transform 1.1s cubic-bezier(.3,1.25,.5,1), filter .6s ease 1.9s;
+}
+
+/* Rainfall: cells accumulate in three pulses (24h → 72h → 7d windows). */
+.lp-accum {
+  position: absolute; inset: 0; z-index: 1; opacity: 0; mix-blend-mode: screen;
+  background:
+    radial-gradient(circle at 30% 35%, #f1ebff 0 8%, #a996ff 22%, transparent 46%),
+    radial-gradient(circle at 72% 70%, #e6dcff 0 7%, #8c7af5 24%, transparent 50%);
+  transition: opacity .8s;
+}
+.lp-stage[data-step="2"] .lp-accum { animation: lp-accum 1.9s ease-out .3s both; }
+.lp-stage:is([data-step="3"], [data-step="4"]) .lp-accum { opacity: .5; }
+@keyframes lp-accum {
+  0%   { opacity: 0;   scale: .6; }
+  14%  { opacity: .55; scale: .8; }
+  28%  { opacity: .2; }
+  46%  { opacity: .8;  scale: 1; }
+  60%  { opacity: .4; }
+  80%  { opacity: 1;   scale: 1.18; }
+  100% { opacity: .6;  scale: 1.12; }
+}
+.lp-layer .lp-sum {
+  bottom: 30px; opacity: 0;
+  color: var(--text-dim); transition: opacity .4s;
+}
+.lp-sum b { font-weight: 700; transition: color .3s; }
+.lp-stage[data-step="2"] .lp-sum { opacity: 1; transition-delay: .2s; }
+.lp-stage[data-step="2"] .lp-sum b { animation: lp-sum-on .3s ease-out both; }
+.lp-stage[data-step="2"] .lp-sum b:nth-of-type(1) { animation-delay: .55s; }
+.lp-stage[data-step="2"] .lp-sum b:nth-of-type(2) { animation-delay: 1.15s; }
+.lp-stage[data-step="2"] .lp-sum b:nth-of-type(3) { animation-delay: 1.75s; }
+@keyframes lp-sum-on { from { color: var(--text-dim); } to { color: #cbbcff; text-shadow: 0 0 8px #a996ff; } }
+
+/* ---- Step 3: check. Scanner passes through every layer, clouds become masks. ---- */
+.lp-stage[data-step="3"] .lp-scan { opacity: 1; animation: lp-scan 2.4s cubic-bezier(.45,0,.55,1) infinite; animation-delay: calc(var(--i) * 0.25s); }
+@keyframes lp-scan { from { top: -25%; } to { top: 100%; } }
+.lp-stage:is([data-step="3"], [data-step="4"], [data-step="5"]) .lp-layer-modis::before { clip-path: inset(100% 0 0 0); }
+.lp-stage[data-step="3"] .lp-mask { opacity: 1; }
+.lp-stage[data-step="4"] .lp-mask { opacity: .45; transition-delay: 0s; }
+.lp-stage[data-step="3"] .lp-qa { opacity: 1; transform: none; transition-delay: .5s; }
+
+/* ---- Step 4: fuse. Snap onto one grid, tight stack, brighter edges. ---- */
+.lp-stage[data-step="4"] { --amp: 4px; --glow: 0.55; }
+.lp-stage[data-step="4"] .lp-layer-gpm   { transform: translateZ(calc(-34px * var(--k))); }
+.lp-stage[data-step="4"] .lp-layer-modis { transform: translateZ(0); }
+.lp-stage[data-step="4"] .lp-layer-s1    { transform: translateZ(calc(34px * var(--k))); }
+.lp-stage[data-step="4"] .lp-grid { opacity: .6; transition-delay: calc(.5s + var(--i) * 90ms); }
+.lp-stage[data-step="4"] .lp-floor { transform: translateZ(calc(-110px * var(--k))); }
+
+/* ---- Step 5: deliver. Collapse into one slab with a turn, file chip pops. ---- */
+.lp-stage[data-step="5"] { --amp: 0px; --glow: 0.8; }
+.lp-stage[data-step="5"] .lp-stack { transform: rotateX(58deg) rotateZ(320deg) scale(0.82); }
+.lp-stage[data-step="5"] .lp-layer-gpm   { transform: translateZ(-4px); }
+.lp-stage[data-step="5"] .lp-layer-modis { transform: translateZ(0); }
+.lp-stage[data-step="5"] .lp-layer-s1    { transform: translateZ(4px); }
+.lp-stage[data-step="5"] .lp-layer span { opacity: 0; }
+.lp-stage[data-step="5"] .lp-floor { transform: translateZ(-60px); animation: lp-ring 2.4s ease-out infinite; }
+@keyframes lp-ring { 0% { opacity: 1; scale: .7; } 100% { opacity: .35; scale: 1.15; } }
+
+/* Footer: file chip + progress, pinned under the scene. */
+.lp-stage-foot {
+  position: absolute; left: 0; right: 0; bottom: 0; height: var(--foot);
+  display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 16px;
+}
+.lp-file {
+  margin: 0; display: inline-flex; align-items: center; gap: 10px;
+  font: 600 13px/1 var(--font-mono); color: var(--text);
+  padding: 11px 16px; border-radius: 10px; border: 1px solid rgba(0,240,255,0.4); background: rgba(0,240,255,0.08);
+  box-shadow: 0 0 0 rgba(0,240,255,0);
+  opacity: 0; transform: translateY(14px) scale(.96);
+  transition: opacity .5s, transform .7s cubic-bezier(.3,1.4,.5,1), box-shadow .8s;
+}
+.lp-file-ico { width: 14px; height: 16px; border: 2px solid var(--cyan); border-radius: 2px 6px 2px 2px; }
+.lp-stage[data-step="5"] .lp-file { opacity: 1; transform: none; box-shadow: 0 0 28px rgba(0,240,255,0.25); transition-delay: .7s; }
+
+.lp-progress { list-style: none; display: flex; gap: 6px; margin: 0; padding: 0; }
+.lp-progress li {
+  font: 600 10px/1 var(--font-mono); letter-spacing: 0.1em; text-transform: uppercase;
+  color: var(--text-dim); padding: 7px 9px; border-radius: 6px; border: 1px solid var(--hairline);
+  transition: color .3s, border-color .3s, background .3s, box-shadow .3s;
+}
+/* Completed steps: tinted. */
+.lp-stage[data-step="2"] .lp-progress li:nth-child(-n+1),
+.lp-stage[data-step="3"] .lp-progress li:nth-child(-n+2),
+.lp-stage[data-step="4"] .lp-progress li:nth-child(-n+3),
+.lp-stage[data-step="5"] .lp-progress li:nth-child(-n+4) { color: var(--cyan); background: rgba(0,240,255,0.1); border-color: rgba(0,240,255,0.45); }
+/* Current step: solid with glow. */
+.lp-stage[data-step="1"] .lp-progress li:nth-child(1),
+.lp-stage[data-step="2"] .lp-progress li:nth-child(2),
+.lp-stage[data-step="3"] .lp-progress li:nth-child(3),
+.lp-stage[data-step="4"] .lp-progress li:nth-child(4),
+.lp-stage[data-step="5"] .lp-progress li:nth-child(5) { color: var(--ink); background: var(--cyan); border-color: var(--cyan); box-shadow: 0 0 16px rgba(0,240,255,0.45); }
+
+.lp-steps { list-style: none; margin: 0; padding: 0; }
+.lp-step {
+  min-height: 72vh; display: flex; flex-direction: column; justify-content: center;
+  opacity: 0.32; transition: opacity .5s;
+}
+.lp-step.active { opacity: 1; }
+.lp-step-num { margin: 0 0 12px; font: 600 12px/1 var(--font-mono); letter-spacing: 0.16em; text-transform: uppercase; color: var(--cyan); }
+.lp-step h3 { margin: 0 0 14px; font: 700 clamp(22px, 2.4vw, 28px)/1.25 var(--font-mono); color: var(--text); }
+.lp-step p:last-child { margin: 0; font-size: 16px; line-height: 1.75; color: var(--text-dim); max-width: 480px; }
+
+/* ---------------- Features: one row of four, no boxes ---------------- */
+.lp-rlist { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, 1fr); gap: 40px; }
+.lp-rf { display: flex; align-items: flex-start; gap: 14px; }
+.lp-rf > div { min-width: 0; }
+.lp-feat-ico { flex: none; width: 40px; height: 40px; fill: none; stroke: var(--cyan); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.lp-rf h3 { margin: 0 0 6px; font: 700 16px/1.3 var(--font-mono); color: var(--text); }
+.lp-rf p { margin: 0; font-size: 14px; line-height: 1.65; color: var(--text-dim); }
+
+/* ---------------- Final CTA: tall card, text left, neon globe right ---------------- */
+.lp-final { margin: 120px 0 100px; min-height: 420px; padding: 56px 48px; border-radius: 20px;
+  display: flex; align-items: center;
+  background: #000; }
+.lp-final:hover { background: #000; }
+.lp-final-stars { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 0; pointer-events: none; }
+.lp-final-body { position: relative; z-index: 2; max-width: 560px; }
+.lp-final .lp-h2 { margin: 0 0 28px; text-align: left; }
+.lp-final .lp-cta { justify-content: flex-start; }
+/* A D x D box; at altitude 2.95 the earth spans ~56% of it (r = 0.28D), so
+   the wide atmosphere (0.7, ~1.7r) still fits inside the canvas.
+   right/bottom = -0.36D sets a quarter of the earth past the card's right
+   and bottom edges, where the card (.panel, overflow hidden) clips it. */
+.lp-final-globe { --d: 930px; position: absolute; width: var(--d); height: var(--d);
+  right: calc(var(--d) * -0.36); bottom: calc(var(--d) * -0.36);
+  z-index: 1; pointer-events: none; opacity: 0; transition: opacity 1.2s ease; }
+.lp-final-globe.ready { opacity: 1; }
+/* Halo: the earth's rim sits at 56% of the box's half-width. The cyan is
+   sharp right at the rim and fades on an ease-out curve, so it gets softer
+   and more transparent the farther it is from the earth. */
+.lp-final-globe::before {
+  content: ''; position: absolute; inset: 0; border-radius: 50%; pointer-events: none;
+  background: radial-gradient(circle closest-side,
+    rgba(63,233,255,0.70) 55.5%,
+    rgba(63,233,255,0.42) 57%,
+    rgba(63,233,255,0.24) 59.5%,
+    rgba(63,233,255,0.13) 63.5%,
+    rgba(63,233,255,0.065) 69%,
+    rgba(63,233,255,0.03) 77%,
+    rgba(63,233,255,0.01) 88%,
+    rgba(63,233,255,0) 100%);
+}
+
+/* ---------------- Footer ---------------- */
 .lp-footer {
-  width: 100%; max-width: 1120px; margin: 0 auto; padding: 16px 28px 24px;
-  display: flex; flex-wrap: wrap; gap: 8px 24px; justify-content: space-between;
-  font-family: var(--font-mono); font-size: 12px; color: var(--text); opacity: 0.6;
+  max-width: var(--lp-max); margin: 0 auto; padding: 48px var(--lp-gutter) 40px;
+  display: grid; grid-template-columns: 1.4fr 1fr 1fr; gap: 32px;
+  border-top: 1px solid var(--glass-border); font-size: 13px; color: var(--text-dim);
 }
+.lp-footer-brand { display: flex; gap: 12px; align-items: center; align-self: start; }
+.lp-footer-brand img { border-radius: 50%; }
+.lp-footer-brand div { display: flex; flex-direction: column; }
+.lp-footer-brand strong { font-family: var(--font-mono); color: var(--text); letter-spacing: 0.06em; }
+.lp-footer-col { display: flex; flex-direction: column; gap: 9px; }
+.lp-footer-col p { margin: 0 0 4px; font: 600 11px/1 var(--font-mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--text); }
+.lp-footer-col a { color: var(--text-dim); }
+.lp-footer-col a:hover { color: var(--cyan); }
+.lp-footer-copy { grid-column: 1 / -1; margin: 16px 0 0; font-family: var(--font-mono); font-size: 12px; }
 
-/* ---- Responsive: stack on small screens, normal scrolling. ---- */
-@media (max-width: 900px) {
-  main.lp { gap: 32px; padding-left: 16px; padding-right: 16px; }
-  .lp-sources { grid-template-columns: 1fr; }
-  .lp-footer { padding-left: 16px; padding-right: 16px; }
+/* ---------------- Scroll reveal ---------------- */
+.lp-reveal { opacity: 0; transform: translateY(24px); transition: opacity .8s ease, transform .8s ease; }
+.lp-reveal.in { opacity: 1; transform: none; }
+
+/* ---------------- Responsive ---------------- */
+@media (max-width: 1080px) {
+  body.landing .floatnav-tabs .tab:not(.active) { padding: 8px 10px; }
+  .lp-rlist { grid-template-columns: repeat(2, 1fr); }
 }
-@media (max-width: 480px) {
-  .lp-cta .btn { flex: 1 1 100%; }
+@media (max-width: 900px) {
+  :root { --lp-gutter: 16px; }
+  /* Brand, ID/EN and a menu button; the tabs open as a list under them, as in
+     the app (style.css "Mobile" block). The app marks the open menu with
+     .expanded, but here .expanded is always on (the desktop bar is always
+     wide), so the open state is .is-open, set by nav-menu.js. Without the
+     extra classes style.css's rule (.floatnav.expanded .floatnav-tabs) would
+     keep the list open over the page. */
+  body.landing .floatnav-tabs, body.landing .floatnav.expanded .floatnav-tabs, body.landing .status { display: none; }
+  body.landing .floatnav { width: calc(100vw - 24px); max-width: none; flex-wrap: wrap; gap: 10px; padding: 8px 8px 8px 10px; }
+  body.landing .floatnav-brand { flex: 1; min-width: 0; }
+  body.landing .floatnav.is-open .floatnav-tabs { display: flex; }
+  body.landing .floatnav.is-open .floatnav-tabs .tab { padding: 12px 14px; }
+  /* .expanded is always on here, so the login slot follows .is-open instead */
+  body.landing .floatnav.expanded .nav-auth { display: none; }
+  body.landing .floatnav.is-open .nav-auth { display: flex; }
+  /* the icon turns into an X only while open (style.css ties it to .expanded) */
+  body.landing .floatnav:not(.is-open) .floatnav-menu { border-color: var(--glass-border); background: rgba(255,255,255,0.04); }
+  body.landing .floatnav:not(.is-open) .floatnav-menu span { transform: none; opacity: 1; }
+
+  .lp-hero { grid-template-columns: minmax(0, 1fr); padding-top: 104px; min-height: 0; gap: 8px; }
+  .lp-globe-wrap { max-width: 520px; }
+
+  .lp-stats { grid-template-columns: repeat(2, 1fr); }
+  .lp-stat:nth-child(3) { border-left: 0; }
+  .lp-stat:nth-child(n+3) { border-top: 1px solid var(--glass-border); }
+
+  .lp-section { padding-top: 88px; }
+  .lp-sources { grid-template-columns: 1fr; }
+
+  /* Story: visual and steps share one grid cell, so the visual's column is as
+     tall as all the steps and its stage can stay stuck at the top while the
+     step text scrolls up underneath. */
+  .lp-story-grid { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .lp-story-visual, .lp-steps { grid-area: 1 / 1; }
+  .lp-story-visual { z-index: 1; pointer-events: none; }
+  /* The stage sticks at the very top and reserves --nav for the floating
+     header, so its opaque background also hides step text scrolling behind
+     the header and the layers always start below it. */
+  .lp-stage { --nav: 88px; top: 0; height: calc(46vh + var(--nav)); min-height: 380px;
+    background: linear-gradient(180deg, var(--ink) 90%, transparent); }
+  .lp-stage { --k: 0.55; --foot: 44px; --drop: 110px; }
+  .lp-scene { inset: var(--nav) 0 var(--foot) 0; perspective-origin: 50% 50%; }
+  .lp-stack { width: min(190px, 50%); }
+  .lp-file { font-size: 11px; padding: 9px 12px; }
+  .lp-progress { display: none; }
+  .lp-qa { top: 0; right: 4%; font-size: 11px; }
+  .lp-step { min-height: 88vh; justify-content: flex-end; padding-bottom: 10vh; }
+  .lp-step:first-child { padding-top: calc(46vh + 88px + 60px); }
+
+  .lp-final { margin: 96px 0 72px; padding: 40px 24px; min-height: 0; }
+  .lp-final-globe { --d: 630px; }
+  .lp-final-globe.ready { opacity: .45; }
+  .lp-footer { grid-template-columns: 1fr 1fr; }
+  .lp-footer-brand { grid-column: 1 / -1; }
+}
+@media (max-width: 560px) {
+  .lp-rlist { grid-template-columns: 1fr; }
+  .lp-lead { font-size: 16px; }
+  .lp-cta .lp-btn-lg { flex: 1 1 100%; }
+  body.landing .brand-sub { display: none; }
+  .lp-footer { grid-template-columns: 1fr; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .lp-pulse { animation: none; }
+  html:has(body.landing) { scroll-behavior: auto; }
+  .lp-pulse, .lp-layer, .lp-layer::after, .lp-scan, .lp-floor,
+  .lp-stage[data-step] .lp-scan, .lp-stage[data-step] .lp-floor { animation: none !important; }
+  .lp-layer::after, .lp-stage[data-step] .lp-scan { opacity: 0 !important; }
+  .lp-kernel, .lp-accum, .lp-sum b, .lp-stage[data-step] .lp-kernel,
+  .lp-stage[data-step] .lp-accum, .lp-stage[data-step] .lp-sum b { animation: none !important; }
+  .lp-stack, .lp-layer, .lp-layer::before, .lp-floor, .lp-mask, .lp-grid, .lp-qa, .lp-accum, .lp-sum,
+  .lp-file, .lp-step, .lp-reveal, .lp-globe { transition: none !important; }
+  .lp-reveal { opacity: 1; transform: none; }
 }
-
-/* Home: navbar stays expanded (no hover needed) so first-time visitors see the menu. */
-body.landing .floatnav { max-width: 920px; gap: 26px; cursor: default; }
-body.landing .brand-text,
-body.landing .floatnav-tabs,
-body.landing .status-label-text { opacity: 1; }

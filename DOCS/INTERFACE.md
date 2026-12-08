@@ -5,8 +5,41 @@ The two ways a consumer touches this system: the REST API and the web dashboard.
 ## REST API
 
 **Base URL**: `http://localhost:8000/api/`
-**Format**: JSON. **Auth**: None (add before public exposure). **CORS**: `*` (restrict before production).
-**Interactive docs**: `/docs` (FastAPI/Swagger). Non-API routes: `/` serves the landing page (`web/index.html`), `/app` serves the application (`web/app.html`); everything else under `/` is static files from `web/`.
+**Format**: JSON. **Auth**: per-user accounts (session cookie) or service `API_KEY`, see below. **CORS**: same-origin only; extra origins via `CORS_ORIGINS`.
+**Interactive docs**: `/docs` (FastAPI/Swagger, requires sign-in or the API key via "Authorize"). Non-API routes: `/` serves the landing page (`web/index.html`), `/app` serves the application (`web/app.html`); everything else under `/` is static files from `web/`.
+
+### Authentication (DECISIONS.md D33, `api/auth.py`)
+
+Accounts are created by an administrator (Accounts page `accounts.html`, or `scripts/manage_users.py`); there is no public sign-up. Roles: `user`, `admin`. A username may be an email address (`[a-z0-9][a-z0-9._+@-]{1,63}`, stored lowercase).
+
+- **Public (no sign-in)**: every `GET` except those listed below: catalog, dataset detail, previews, reports, Live Monitoring, regions, plus all static pages.
+- **Sign-in required**: `GET /api/datasets/{id}/download` (dataset ZIP), `GET /api/datasets/last-config`, `GET /api/regions/geocode`, `/docs`, `/openapi.json`, and every `POST`/`PUT`/`PATCH`/`DELETE` by default.
+- **Owner or admin**: delete / pause / resume / cancel a dataset, `POST /api/pipeline/trigger`. Datasets without an owner (created before migration 027) and `LIVE_AREA` datasets: admin only. → `403` otherwise.
+- **Admin only**: everything under `/api/users` (account management), all writes under `/api/live/*`, everything under `/api/storage/*`, `DELETE /api/merge/result/*`, and `POST /api/merge/run` with `"overwrite": true`.
+
+Credentials: the `datalab_session` cookie set by `POST /api/auth/login` (browser; cookie-only writes must also send `X-Requested-With: DataLab`, else `403`), or header `X-API-Key: <key>` / `Authorization: Bearer <key>` (service account with admin role).
+
+```
+GET  /api/auth/status   → 200 { "authenticated": true,
+                                "user": { "user_id": 3, "username": "budi", "display_name": "Budi Santoso", "role": "user" } }
+                          (anonymous: { "authenticated": false, "user": null })
+POST /api/auth/login    { "username": "budi", "password": "..." }
+                        → 200 { "authenticated": true, "expires_at": 1767225600, "user": {...} } + Set-Cookie (HttpOnly, SameSite=Strict)
+                        → 401 wrong username/password or disabled account · 429 after 10 failures per IP in 15 min
+POST /api/auth/logout   → 200 { "authenticated": false } (clears the cookie)
+GET  /api/users                   → 200 { "users": [ { "user_id", "username", "display_name", "role", "is_active",
+                                                       "created_at", "last_login_at", "dataset_count" } ] }   (admin)
+POST /api/users                   { "username": "budi@lab.example", "display_name": "Budi", "password": "...", "role": "user" }
+                                  → 201 user · 409 username taken · 422 invalid username / password < 8 chars
+PATCH /api/users/{id}             { "display_name"?, "role"?, "is_active"? } → 200 user
+                                  → 409 demoting/disabling yourself or the last active admin · 404
+                                  (role change or disable signs the account out everywhere; accounts are never deleted)
+POST /api/users/{id}/password     { "password": "..." } → 200 { "ok": true } (signs the account out everywhere)
+GET  /api/public/stats  → 200 { "datasets": 12, "volume_bytes": 41466781333, "scenes": 65, "live_areas": 1 }
+                          (landing-page counters; aggregate only, cached 60 s)
+```
+
+Dataset responses carry `created_by_id` and `created_by_name` (display name; `null` for datasets created before accounts existed or via the API key).
 
 ### Health
 
@@ -201,12 +234,14 @@ DELETE /api/datasets/{id}?force=false
 
 #### Report (PDF / JSON)
 ```
-GET /api/datasets/{id}/report?force=false        → 200 application/pdf, filename {slug}_report.pdf
-GET /api/datasets/{id}/report/json?force=false   → 200 application/json, filename {slug}_report.json
+GET /api/datasets/{id}/report?audience=engineer&force=false       → 200 application/pdf
+GET /api/datasets/{id}/report/json?audience=engineer&force=false  → 200 application/json
 → 404 dataset not found
+→ 422 audience not one of engineer | analyst | weather
 → 400 { "detail": "..." }  ReportGenerationError (not enough data, or PDF assembly failed)
 ```
-Synchronous — no job/polling, because the report only reads aggregates and renders small charts (seconds, not hours). The PDF and JSON are written together to `data/datasets/{id}_{slug}/reports/report_{UTC timestamp}.{pdf,json}`; the latest one is reused while it is newer than `datasets.updated_at`. `force=true` regenerates. The JSON endpoint regenerates once if the cached PDF predates the JSON export. Contents: DOCS/REPORT.md.
+`audience` (default `engineer`) picks one of three separate reports: `engineer` — the original 11-section pipeline/quality report, file `{slug}_report.{pdf,json}`; `analyst` — availability, variable dictionary, statistics, trend, correlation, outliers, file `{slug}_analyst_report.*`; `weather` — early-warning bulletin with BMKG-threshold indicator status, file `{slug}_weather_report.*`. Each audience has its own cache (`report_*`, `report-analyst_*`, `report-weather_*`).
+Synchronous — no job/polling, because the report only reads aggregates and renders small charts (seconds, not hours). The PDF and JSON are written together to `data/datasets/{id}_{slug}/reports/{report|report-analyst|report-weather}_{UTC timestamp}.{pdf,json}`; the latest one is reused while it is newer than `datasets.updated_at`. `force=true` regenerates. The JSON endpoint regenerates once if the cached PDF predates the JSON export. Contents: DOCS/REPORT.md.
 
 #### Get Last Configuration (for "Reuse Previous Config")
 ```
@@ -424,7 +459,9 @@ There is no `code`/`details` envelope — `error`/`code` fields described in ear
 | HTTP | Typical cause |
 |---|---|
 | 400 | Invalid request body/query (e.g. bad tier name, `fusion_strategy` required, fewer than 2 `dataset_ids` for a merge, bad date format, 6th Live Area, report generation failed) |
-| 403 | Attempted write on a `SEEDER` region |
+| 401 | Not signed in / missing or wrong access key (`{"detail": "Authentication required"}`) |
+| 403 | Attempted write on a `SEEDER` region; cookie-authenticated write without `X-Requested-With: DataLab`; non-local request while `API_KEY` is empty |
+| 429 | Too many failed sign-in attempts (`Retry-After` header) |
 | 404 | Resource doesn't exist, or exists but the requested sub-resource hasn't been produced yet (e.g. quality metrics before module6 ran) |
 | 409 | Duplicate name, or overwriting existing output without `overwrite=true` |
 | 422 | Pydantic request validation failure |
@@ -443,8 +480,10 @@ Vanilla HTML5 + CSS3 + JavaScript. Leaflet.js for maps. No build step, no framew
 |---|---|---|
 | `/` | `web/index.html` + `web/landing.css` | Landing page "Orbit-U: The Monitor — Three satellites. One dataset.": short pitch, buttons to the three app views, one card per satellite (Sentinel-1 radar 10 m ~7–8 days; MODIS optical 250 m daily; GPM rainfall ~10 km daily), footer link to `/docs`. Static, dimmed background map; polls `/api/health` for the status dot. |
 | `/app` (also `/app.html`) | `web/app.html` + `web/app.js` + `web/icons.js` | The application. Views are selected by hash: `#create`, `#datasets`, `#live`. |
+| `/models.html` | `web/models.html` + `web/models.js` + `web/models.css`, content in `web/models/` | The two research notebooks built on DataLab's fused HDF5 files (Water on Jabodetabek, Watch Wajo), browsable study → stage → model. Static and public: no `/api` call. See "Models Page" below. |
+| `/starter-kit.html` | `web/starter-kit.html` + `web/starter-kit.js` + `web/starter-kit.css`, downloads in `web/starter-kit/` | Download page of the Orbit-U Starter Kit (flood analysis and models that users run on their own DataLab downloads): data needs per component, component picker, full or partial ZIP. Static and public. See "Starter Kit Page" below. |
 
-Both pages share `web/style.css` and the same floating navbar.
+All pages share `web/style.css` and the same floating navbar; Home, Models and Starter Kit also share `web/landing.css`.
 
 ### Visual Design System
 
@@ -488,7 +527,7 @@ A compact 56px pill showing only the logo; expands when the pointer enters the t
 └────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-- Active tab: black text on cyan fill. "Home" is a link back to `/`.
+- Active tab: black text on cyan fill. "Home" is a link back to `/`; "Models" (after Live Monitoring) links to `/models.html`. On Home and Models the navbar hides its tabs at ≤900px (brand, language toggle and "Open app" only); the footer carries the same links.
 - Status dot from `/api/health` every 15 s: `.ok` cyan ("Connected"), `.degraded` amber ("Database issue"), `.down` coral ("Disconnected").
 
 ### View 1: Create Dataset (`#create`)
@@ -552,7 +591,9 @@ Polls every 10 s (`/api/datasets` + `/status` and the last 5 `/logs` of active d
 │ Latest logs (5)                                                  │
 │ [Download] [Pause] [Resume] [Retry]  [⋯]                         │
 │                                       ├ Details                  │
-│                                       ├ Report                   │
+│                                       ├ Engineering report       │
+│                                       ├ Analyst report           │
+│                                       ├ Weather bulletin         │
 │                                       ├ File structure           │
 │                                       ├ Preview images           │
 │                                       ├ Cancel processing        │
@@ -565,10 +606,10 @@ Polls every 10 s (`/api/datasets` + `/status` and the last 5 `/logs` of active d
 - **Chips** per satellite: `R` = RAW, `P` = PROCESSED, `R+P` = both. No tier chips — tier is not a user choice (D14).
 - **Per-source stats**: `scenes_by_source` / `bytes_by_source` from one aggregate query for the whole page; scenes counted DISTINCT; sources without products are absent ("none yet") rather than zero.
 - **Collapse** button hides the body; the collapsed set and open "⋯" menus survive re-render.
-- **Actions**: Download (whole dataset ZIP; shown when size > 0), Pause / Resume / Retry by status; the "⋯" menu holds Details, **Report** (opens `/api/datasets/{id}/report` in a new tab), File structure, Preview images, Cancel processing (DOWNLOADING/PROCESSING only), Delete dataset.
+- **Actions**: Download (whole dataset ZIP; shown when size > 0), Pause / Resume / Retry by status; the "⋯" menu holds Details, **Engineering report / Analyst report / Weather bulletin** (open `/api/datasets/{id}/report[?audience=analyst|weather]` in a new tab), File structure, Preview images, Cancel processing (DOWNLOADING/PROCESSING only), Delete dataset.
 
 #### Details panel
-Per-source stages (Downloaded / Processed / Fused) with per-scene status, current stage and last error, from `/storage/by-source` and `/status`.
+Per-source stages (Downloaded / Processed / Fused) with per-scene status, current stage and last error, from `/storage/by-source` and `/status`. Once the dataset has data, a dashed note at the end says it can be used with the Starter Kit (`python -m orbitkit check`) and links `/starter-kit.html` (D34).
 
 #### File structure panel
 - Storage rows per tier split into per-source segments. **Labels show the drawer, not the tier** (`tierLabel()`): `ALIGNED` → `RAW`, `COG` → `PROCESSED`, `FUSED` → `FUSION`. The download link keeps the real tier name.
@@ -606,7 +647,8 @@ Backed by `/api/merge/candidates` and `/api/merge/run` (D19). Shown only when at
 ┌ Live Area [Padang ▾]  [+ Add Area] ─────────────────────────────────────┐
 │ area list (status dot per area)                                          │
 │ [Active] 6/6 scenes · 1.4 GB · checked 01/10/2026, 07:02 · message       │
-│ Keep [6▾] scenes  [Check now] [Report] [JSON] [Regenerate] [Delete area] │
+│ Keep [6▾] [Check now] [Weather bulletin] [Analyst report]                │
+│ [Engineering report] [JSON] [Regenerate] [Delete area]                   │
 │ ▓▓▓▓░░ Downloading · 1 ok of 2 · 12 min   (+ latest 5 activity logs)     │
 ├──────────────────────────────────────────────────────────────────────────┤
 │ PADANG · latest scene: 24 Sep 2026                                       │
@@ -621,7 +663,7 @@ Backed by `/api/merge/candidates` and `/api/merge/run` (D19). Shown only when at
 ```
 
 - **Area selector + list** from `GET /api/live/areas`; **+ Add Area** opens the add modal.
-- **Meta row**: status pill (`Backfilling initial scenes`, `Checking for new scenes`, `Active`, `Waiting its turn`, `Error`), `scene_count/retention`, size, last check, status message; retention select (1–12, `PATCH`), **Check now** (`POST …/check`, disabled while running), **Report / JSON / Regenerate** for the area's dataset (once it has a scene), **Delete area** (confirm modal stating the bytes to be freed).
+- **Meta row**: status pill (`Backfilling initial scenes`, `Checking for new scenes`, `Active`, `Waiting its turn`, `Error`), `scene_count/retention`, size, last check, status message; retention select (1–12, `PATCH`), **Check now** (`POST …/check`, disabled while running), **Weather bulletin / Analyst report / Engineering report** plus **JSON / Regenerate** (both for the weather bulletin, the most relevant report for live monitoring) for the area's dataset (once it has a scene), **Delete area** (confirm modal stating the bytes to be freed).
 - **Progress** while a cycle runs: phase, ok/failed counts, elapsed time, wait/stall notes, NASA token alert, and the latest 5 entries of `GET …/activity`. After a cycle, a short result line (`last_result`) stays for `LIVE_RESULT_SHOW_S`.
 - **Card** (`GET …/card?date=`): header with area status sentence; 8 preview tiles in rows of 2–3–3. A tile shows "nearest DD Mon" when MODIS/GPM came from another date, "not available" when missing, and **Retry download** when that MODIS/GPM source FAILED (`POST …/scenes/{date}/retry`). Clicking a tile opens the lightbox with the legend and the condition sentence (category in bold, coloured by level) — sentences are not shown on the tiles themselves.
 - **Stored dates**: newest first; clicking switches the tiles and sentences; deleted scenes never appear.
@@ -639,17 +681,77 @@ Glass surfaces, backdrop blur; all close on Escape.
 - **Add Live Area** (location select from saved locations + "Location not listed? Add a new one", optional name, scenes to keep 1–12 default 6, **Save & Start**)
 - **Generic confirm** for Live actions (delete area, etc.)
 
+### Models Page (`/models.html`)
+
+Shows how DataLab output is used downstream: DataLab → `fusion_*_hybrid_processed.h5` → notebook → model → Streamlit app. The apps themselves stay deployed separately (watchwajo.streamlit.app, water-on-jabodetabek.streamlit.app); the page only links them. DECISIONS.md D32.
+
+**Levels and hash routes** (every level is linkable, the back button walks them):
+
+| Hash | Shows |
+|---|---|
+| `#` | headline ("Seeing water from space" / "Melihat air dari angkasa") + two study cards: the neon map of the study area as the cover, then region, title and a small app screenshot (links to the app), and Explore / Try the app / Notebook. No breadcrumb, no metrics (those live in Evaluation) |
+| `#<study>[/<stage>]` | study header, stage bar, one stage: hand-written summary, key points, the notebook's sections as collapsible items |
+| `#<study>/<stage>/<section>` | the same with that notebook section open, e.g. `#wajo/data/2.10` |
+| `#<study>/modeling/<model>[/<step>]` | one model with sub-steps a–f: `concept`, `input`, `architecture`, `training`, `results`, `tradeoffs`, e.g. `#wajo/modeling/cnn1d/training`. A switcher at the top ("← All models" plus one button per model, current one cyan, deployed one marked with a dot) changes model while keeping the sub-step |
+
+Study ids: `jabodetabek`, `wajo`. Stage slugs (same for both): `problem`, `data`, `prep`, `modeling`, `evaluation`, `deployment`, `advanced` (Wajo only). Models: Jabodetabek `persistence`, `rf`, `contextcnn`, `transformer`; Wajo `baseline` (three baselines on one page), `rf`, `svr`, `lstm`, `cnn1d`. Every level has "Try the app" and "Notebook" (download). No breadcrumb: the stage timeline and the navbar's Models tab are the way back.
+
+**Stages map onto notebook chapters**, original numbers shown (Jabodetabek runs Preprocessing, ch. 2, before EDA, ch. 3; the page shows the uniform order). A section shows the notebook's own markdown and, right below it, the figures its cells produced. The code, with its printed output and tables, opens in a modal ("View code" / "Lihat kode"; Esc or the backdrop closes it, focus returns to the button), one block per cell with a Copy / Salin button. Evaluation adds a dot-and-whisker chart of the primary metric with 95% CIs (hover/focus tooltip) and the decision; the table view and the significance tests sit behind "Show as table" / "Significance tests". On a model page, Results shows the model's rank and the same chart with that model highlighted.
+
+**Kept minimal on purpose:** each stage summary (with its key points) is clamped to about four lines with a fade, and a "Read more / Show less" button sits under the text (it only appears when the text is longer); the study header is one row (title with Try the app / Notebook beside it; what it predicts is the title's tooltip); the stage bar is one row of buttons with a chevron between them, inside a pill with the navbar's gradient border mirrored (cyan from the bottom-right); on the Models page the navbar's top-of-screen hover zone lets clicks through so the sticky timeline stays clickable); the home page is only the headline and the two picture cards. Secondary detail (cell numbers, data period, model descriptions on cards) lives in `title` tooltips rather than on the page.
+
+**Content is built, not hand-copied.** `scripts/build_models_content.py` reads both notebooks (sibling clones `../watch_wajo`, `../water-on-jabodetabek`; read-only) and the hand-written text in `scripts/models_src/<study>.toml`, then writes `web/models/`:
+
+| File | Loaded |
+|---|---|
+| `index.json` | on every visit (cards, build id used as `?v=` cache key) |
+| `<study>/meta.json` | when a study is opened (stages, section titles, models, results, ~25 KB) |
+| `<study>/stage-<slug>.json`, `model-<slug>.json` | when a section or model step is opened (≤ 120 KB each; code ships as plain text, highlighted in the browser) |
+| `<study>/img/cNNN-K.webp` | when a section or model step with figures is opened (`loading="lazy"`) |
+| `<study>/card-map.webp`, `card-app.webp` | on the home page (≈ 20–35 KB each) |
+| `<study>/the_notebook.ipynb` | on download only: scrubbed copy, 5–6 MB |
+
+The build scrubs private paths (`C:\Users\<name>\…`), kernel names and the study's listed replacements from the JSON and the downloadable notebook, and fails if a denied pattern remains. Rebuild after a notebook changes; the dependencies (Pillow, markdown-it-py, numpy) go in a separate venv, not `venv/`.
+
+**Card art** (`scripts/models_card_art.py`): the neon map is drawn from the model repo's own artefacts (Jabodetabek: land mask + historical flood frequency; Wajo: flood frequency, study area, permanent water of Lake Tempe), in the landing globe's palette (green land `#123d2c`, dark ocean `#07101f`, glowing cyan coastline); the Jabodetabek map is zoomed on Jakarta Bay. The screenshot comes from `scripts/models_src/shots/<study>.png`, taken from the deployed Streamlit app with its toolbar and badges hidden; retake it when the app changes.
+
+**Language:** UI text English by default with the Indonesian toggle shared with Home (`localStorage['orbitu.lang']`); hand-written summaries in both languages; notebook content in Indonesian as written.
+
+### Starter Kit Page (`/starter-kit.html`)
+
+Download page for the Orbit-U Starter Kit (`starter_kit/`): notebooks plus the `orbitkit` package, which analyse and model floods on a user's own DataLab downloads, for any region. No data and no trained models are shipped; every model trains from scratch. Public, no login, no `/api` call except `/api/health` for the status dot. DECISIONS.md D34.
+
+**Sections, top to bottom:** breadcrumb (Models / Starter Kit; the navbar's Models tab stays active) → hero with "Download full kit" (static ZIP, size from the manifest) and "Choose components" (jumps to the picker) and four facts → the two tasks (question, models, evaluation) → four steps (get data in DataLab → download the kit → install and `python -m orbitkit check` → run the notebooks) → "Which data for which component" table → component picker → credits and licence.
+
+**Data table** (from `manifest.json`, one row per stage, task and model; core and infrastructure are not listed): minimum observations and minimum grid side (the strictest value along the dependency chain; `min_grid_px = "patch"` is shown as `PATCH_MIN` px from `orbitkit/rules.py`), GPU (no / optional / recommended), extra packages. The water-label column appears only when components differ; today all take Sentinel-1 or MODIS, which the caption says once. Under 600 px each row becomes a stacked block with `data-label` captions.
+
+**Picker:** components grouped as Always included (core, machine-learning base, deep-learning base: never ticked by hand), Exploration, Time series, Pixel map. Ticking a component ticks its whole closure; a component pulled in that way is drawn with a dashed border and a lighter box, says "Added: needed by …", and cannot be unticked on its own (untick what needs it). The kit core is always in. Presets: Everything, Exploration, Time series, Pixel map, Core only (the matching one shows as pressed). The summary (sticky beside the list on desktop, after it under 900 px) shows the component, model and file counts with the uncompressed size, one `pip install -r requirements/<x>.txt` line per needed requirements file, and the notebook names. Exploration is ticked when the page opens.
+
+**Downloads:**
+
+| Button | What happens |
+|---|---|
+| Download full kit | `web/starter-kit/orbitu-starter-kit.zip`, built by the script |
+| Download selected | fetches `web/starter-kit/files.json` once, writes a ZIP in the browser (deflate through `CompressionStream('deflate-raw')`, stored if the browser lacks it) named `orbitu-starter-kit-custom.zip`, or `-full.zip` when everything is ticked. Same top folder `orbitu-starter-kit/` as the full ZIP, so a later download can be unzipped into the same place to add components |
+
+Built by `scripts/build_starter_kit.py` (stdlib only) into `web/starter-kit/`: `manifest.json` (components, closures, needs, sizes, ~10 KB), `files.json` (every kit file as text, ~400 KB, loaded only on "Download selected"), and the ZIP (~150 KB). Rebuild after any change in `starter_kit/`; `tests/test_starter_kit_build.py` fails while the committed files are stale. `--check` validates without writing.
+
+**Language:** page body in English only. The ID toggle (shared `localStorage['orbitu.lang']`) translates the navbar and footer only.
+
+**Links in:** Models page (call-out on the Models home only, not on study pages: "Run these models on your own data"), Home (third button in the final call to action), the footer of Home, Models and this page, and the Catalog's Details panel ("Use with Starter Kit").
+
 ### Toasts
 
 Bottom-right stack, glass surface. Success = cyan tint, error = coral tint. Auto-dismiss after ~4 s.
 
 ### UI Language
 
-**English** throughout the UI and API messages (switched from Bahasa Indonesia). Dates are formatted `en-GB`. Dataset status badges show the raw status in sentence case (Queued, Preparing, Downloading, Processing, Paused, Completed, Failed, Cancelled, Deleting).
+**English** throughout the UI and API messages (switched from Bahasa Indonesia); Home and Models add an Indonesian toggle. Dates are formatted `en-GB`. Dataset status badges show the raw status in sentence case (Queued, Preparing, Downloading, Processing, Paused, Completed, Failed, Cancelled, Deleting).
 
 ### Responsive Behavior
 
 - **≤1180px**: narrower side panels (232px), shorter map window
 - **≤900px**: single-column stack, map gap hidden, Live grid one column
 - **≤560–640px**: preview and Live tile grids drop to 1–2 columns, option rows tighten
+- Models page: the stage and sub-step bars scroll sideways (active item centred); the stage bar is sticky above 560px; study cards and the flow stack to one column at ≤900px; tables and notebook output scroll inside their own box, never the page
 - `prefers-reduced-motion`: animations and transitions disabled
