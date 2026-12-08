@@ -127,11 +127,13 @@ def session(component: str = "core", config: str | Path | None = None, quiet: bo
     manifest = load_manifest()
     profile, obs, otable = build_profile(folder, series=cfg.get("data.series"), manifest=None)
     s = profile.series_by_id()
-    label_source = _labels.choose_source(cfg.get("label.source"), s.label_sources if s else [])
+    label_auto = cfg.is_auto("label.source")
+    label_source, label_why = _labels.choose_source_why(cfg.get("label.source"), s.label_sources if s else [],
+                                                        s.n_obs if s else None)
     if s is not None:
         cfg.resolve_auto("data.series", s.id, "series with the most label-ready observations")
     if label_source:
-        cfg.resolve_auto("label.source", label_source, "Sentinel-1 VV when present, else MODIS FLOOD")
+        cfg.resolve_auto("label.source", label_source, label_why)
 
     # ---------------------------------------------------------------- grid
     ld = cfg.get("data.land_distance")
@@ -148,7 +150,10 @@ def session(component: str = "core", config: str | Path | None = None, quiet: bo
 
     verdict = evaluate(manifest, component, profile, grid.shape if grid else None, label_source)
     if not verdict.ok:
-        raise KitStop(f"Component '{component}' cannot run on this data.", verdict.reasons, verdict.hints)
+        reasons = list(verdict.reasons)
+        if label_source and label_auto:
+            reasons.append(f"Label source chosen automatically: {LABEL_NAMES[label_source]}. Why: {label_why}.")
+        raise KitStop(f"Component '{component}' cannot run on this data.", reasons, verdict.hints)
 
     # ---------------------------------------------------------------- stack
     sidx = otable.index[otable["series"] == s.id]

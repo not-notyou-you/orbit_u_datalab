@@ -33,7 +33,8 @@ target_pixels_full = 200000
 target_pixels_quick = 40000
 
 [label]
-# "s1_vv", "s1_vh", "modis_flood" or "auto" (Sentinel-1 VV when present, else MODIS FLOOD).
+# "s1_vv", "s1_vh", "modis_flood" or "auto" (Sentinel-1 VV when it has at least 2 or the most
+# label-ready observations, else the source with the most; README section 6).
 source = "auto"
 # "fixed" (threshold_db), "otsu" (fitted on the training period only).
 method = "fixed"

@@ -393,10 +393,54 @@ def plot_curves(R: dict):
 
 # =========================================================================== text
 
+def quality_warnings(main: pd.DataFrame, sub: pd.DataFrame | None = None) -> list[str]:
+    """Warnings for test scores that mean a model is not useful.
+
+    A random guess has a PR-AUC equal to the water share (prevalence) and a
+    ROC-AUC of 0.5, so a model at or below these ranks pixels no better than
+    chance; below them it ranks dry land above water.
+    """
+    out = []
+    if main is None or not len(main) or sub is None or not len(sub):
+        return out
+    seen = set()
+    for sname, col, label in (("all pixels", "PR_AUC", "PR-AUC"),
+                              ("dynamic (not permanent water)", PRIMARY, "dynamic PR-AUC")):
+        rows = sub[sub["subset"] == sname]
+        if not len(rows) or col not in main:
+            continue
+        prev = float(rows["prevalence"].iloc[0])
+        if not np.isfinite(prev):
+            continue
+        bad = [f"{n} ({float(main.loc[n, col]):.3f})" for n in main.index
+               if np.isfinite(float(main.loc[n, col])) and float(main.loc[n, col]) <= prev]
+        if bad and (round(prev, 3), tuple(bad)) not in seen:   # no permanent water: dynamic = all pixels
+            seen.add((round(prev, 3), tuple(bad)))
+            out.append(f"WARNING: {label} <= the water share of {prev:.3f} ({sname}), i.e. no better than a random "
+                       "guess: " + ", ".join(bad) + ".")
+    if "ROC_AUC" in main:
+        bad = [f"{n} ({float(main.loc[n, 'ROC_AUC']):.3f})" for n in main.index
+               if np.isfinite(float(main.loc[n, "ROC_AUC"])) and float(main.loc[n, "ROC_AUC"]) <= 0.5]
+        if bad:
+            out.append("WARNING: ROC-AUC <= 0.5, i.e. the probabilities rank water no better than chance (below 0.5: "
+                       "worse, dry land is ranked above water): " + ", ".join(bad) + ".")
+    if out:
+        out.append("Do not use these maps for decisions. More training scenes (a longer date range) or another "
+                   "label source usually help; with few scenes this result is expected, not a bug.")
+    return out
+
+
+def print_warnings(lines: list[str]) -> None:
+    if not lines:
+        print("No warnings: every model ranks water better than a random guess (PR-AUC above the water share).")
+    for line in lines:
+        print(line)
+
+
 def conclusions(main: pd.DataFrame, fit: pd.DataFrame, area: pd.DataFrame, rec: str, notes: list[str],
-                n_test: int | None = None) -> list[str]:
+                n_test: int | None = None, sub: pd.DataFrame | None = None) -> list[str]:
     """Plain statements generated from the numbers, including when a baseline wins."""
-    out = list(notes)
+    out = list(quality_warnings(main, sub)) + list(notes)
     if n_test is not None and n_test < 3:
         out.insert(0, f"Only {n_test} test scene(s): every number below describes {'that scene' if n_test == 1 else 'those scenes'}, "
                       "not the models in general. Download a longer date range for a firmer comparison.")

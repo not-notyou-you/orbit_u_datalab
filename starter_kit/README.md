@@ -73,7 +73,7 @@ Components
 Why some components cannot run
   timeseries:
     - Needs at least 30 label-ready observations; series HYBRID/PROCESSED has 10 ...
-    -> Download a longer date range in DataLab (roughly 240 more days at this revisit).
+    -> Download a longer date range in DataLab: roughly 240 more days for 20 more observation(s); ...
 ```
 
 You can also skip the terminal: open `notebooks/00_check_data.ipynb`, set `DATA_FOLDER` in the first
@@ -123,9 +123,10 @@ Results go to `results/<task>/` (`eda`, `timeseries`, `pixelmap`; each with `fig
 | Variation in your download | What the kit does |
 |---|---|
 | Fusion strategy HYBRID, CO_OCCURRENCE or FULL_COVERAGE; RAW or PROCESSED | Treats each combination as a separate *series* and uses the one with the most usable dates (`[data] series` to choose) |
-| Older and newer folder layouts, ZIPs or extracted | Reads files by name anywhere in the folder; extracts only the needed files from ZIPs, once |
+| Older and newer folder layouts, ZIPs or extracted | Reads files by name anywhere in the folder, including the level folders `modis/RAW/`, `sentinel-1/RAW/` and `gpm-imerg/RAW/`; skips raw downloads (SAFE archives, `_granule_cache/`); extracts only the needed files from ZIPs, once |
 | Sentinel-1 present | Water label = VV below a threshold (`[label] threshold_db`) |
 | No Sentinel-1 (MODIS + GPM only) | Water label from MODIS FLOOD; areas measured on cloud-free pixels |
+| Sentinel-1 and MODIS, with few Sentinel-1 dates | `[label] source = "auto"` uses Sentinel-1 VV (10 m radar, sees through clouds) when it has at least 2 label-ready observations (the fewest any component needs, the EDA) or at least as many as MODIS; otherwise the source with the most label-ready observations, so a short download with one Sentinel-1 date still runs on MODIS. The choice is the same in every notebook (prepared data and models share one label) and is printed with its reason. A task that needs more observations than the chosen source has suggests the other source when that one has enough; set `[label] source` to override |
 | FULL_COVERAGE days with Sentinel-1 borrowed from a nearby day | Only same-day Sentinel-1 is used as a label (`[label] max_s1_offset_days`) |
 | Several Sentinel-1 tracks; a track that only clips the area | Detects tracks from acquisition times; drops tracks that rarely cover the area; can calibrate one threshold per track |
 | `land_distance.tif` present / absent | Land mask from it, or sea detected as persistently dark water touching the image edge (`[landmask] fallback`, `none` for inland areas) |
@@ -164,11 +165,17 @@ python -m orbitkit list        # components, whether installed, what each brings
 
 ## 10. Tests
 
+The kit's tests are not part of the ZIP you download: they live in the source repository, in
+`starter_kit/tests/` next to the kit files. In a copy of the repository, from the `starter_kit` folder:
+
 ```bash
 pip install pytest
 python -m pytest tests                     # synthetic DataLab downloads, about 2 minutes
 ORBITKIT_E2E=1 python -m pytest tests      # also executes the notebooks (needs nbclient)
 ```
+
+With the ZIP alone, `python -m orbitkit check PATH/TO/DOWNLOADS` is the quick way to confirm the kit
+reads your data.
 
 ## License
 

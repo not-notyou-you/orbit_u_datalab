@@ -310,9 +310,50 @@ def plot_curves(results: dict):
 
 # =========================================================================== conclusions
 
+def quality_warnings(table: pd.DataFrame) -> list[str]:
+    """Warnings for test scores that mean a model is not useful.
+
+    R2 < 0: the model's errors are larger than those of predicting the mean of
+    the test dates. Skill <= 0: it is no better than persistence (repeating the
+    last observation). Baselines are checked for R2 only (persistence has skill 0
+    by definition).
+    """
+    out = []
+    if table is None or not len(table):
+        return out
+    r2 = table.set_index("model")["R2"].astype(float) if "R2" in table else pd.Series(dtype=float)
+    neg = [f"{m} ({v:.2f})" for m, v in r2.items() if np.isfinite(v) and v < 0]
+    if len(neg) and len(neg) == int(np.isfinite(r2).sum()):
+        out.append("WARNING: every model has R2 < 0 on the test dates, so every model is worse than simply "
+                   "predicting the mean flooded area of those dates: " + ", ".join(neg) + ".")
+    elif neg:
+        out.append("WARNING: R2 < 0 (worse than predicting the mean of the test dates): " + ", ".join(neg) + ".")
+    if "Skill_MAE" in table:
+        mod = table[table["kind"] != "baseline"]
+        sk = mod.set_index("model")["Skill_MAE"].astype(float)
+        bad = [f"{m} ({v:.2f})" for m, v in sk.items() if np.isfinite(v) and v <= 0]
+        if len(bad) and len(bad) == int(np.isfinite(sk).sum()):
+            out.append("WARNING: no trained model has skill above 0 against persistence (skill <= 0 means no better "
+                       "than repeating the last observation): " + ", ".join(bad) + ".")
+        elif bad:
+            out.append("WARNING: skill vs persistence <= 0 (no better than repeating the last observation): "
+                       + ", ".join(bad) + ".")
+    if out:
+        out.append("Do not use these forecasts for decisions. A longer date range (more training dates) is the "
+                   "usual remedy; on a short series this result is expected, not a bug.")
+    return out
+
+
+def print_warnings(lines: list[str]) -> None:
+    if not lines:
+        print("No warnings: at least one model beats the mean (R2 > 0) and persistence (skill > 0) on test.")
+    for line in lines:
+        print(line)
+
+
 def conclusions(table: pd.DataFrame, dm: pd.DataFrame, val_table: pd.DataFrame) -> list[str]:
     """Plain statements generated from the numbers, including when a baseline wins."""
-    out = []
+    out = list(quality_warnings(table))
     best_val = val_table.sort_values("MAE").iloc[0]["model"]
     best_test = table.sort_values("MAE").iloc[0]
     out.append(f"Lowest validation MAE: {best_val} (this is the model to choose; the test set is only for reporting).")

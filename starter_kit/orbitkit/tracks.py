@@ -24,7 +24,9 @@ REL_ORBIT_OFFSET = {"S1A": 73, "S1B": 27}
 
 
 def relative_orbit(satellite: str | None, abs_orbit: int | None) -> int | None:
-    if satellite in REL_ORBIT_OFFSET and abs_orbit:
+    # abs_orbit is NaN when the file name does not carry the product id (D15
+    # level folders: S1A_IW_..._calibrated_VV_crop.tif); NaN is truthy.
+    if satellite in REL_ORBIT_OFFSET and abs_orbit and pd.notna(abs_orbit):
         return int((abs_orbit - REL_ORBIT_OFFSET[satellite]) % 175 + 1)
     return None
 

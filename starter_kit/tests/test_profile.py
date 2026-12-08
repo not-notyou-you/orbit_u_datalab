@@ -216,3 +216,66 @@ def test_profile_cache_outside_data_folder(tmp_path):
     leftovers = [p for p in tmp_path.rglob(".orbitkit*")]
     assert leftovers == []
     assert list((tmp_path / "_kitcache" / "profile").glob("*.json"))
+
+
+# --------------------------------------------------------------------------- D15 level folders
+
+def _touch(p):
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(b"x")
+    return p
+
+
+def test_d15_raw_level_folders_are_read(tmp_path):
+    ds = tmp_path / "7_Depok"
+    _touch(ds / "modis" / "RAW" / "modis_20260801_flood.tif")
+    _touch(ds / "modis" / "PROCESSED" / "modis_20260801_ndvi.tif")
+    _touch(ds / "gpm-imerg" / "RAW" / "gpm_rain_24h_20260801.tif")
+    _touch(ds / "sentinel-1" / "RAW" / "S1D_IW_GRDH_1SDV_20261203T111409_20_calibrated_VV_crop.tif")
+    # raw downloads stay skipped: granule cache, the older {date}/raw/ tier, previews
+    _touch(ds / "_granule_cache" / "modis" / "modis_20260802_flood.tif")
+    _touch(ds / "20260803" / "raw" / "sentinel1" / "x.SAFE" /
+           "S1A_IW_GRDH_1SDV_20260803T111409_20_calibrated_VV.tif")
+    _touch(ds / "preview" / "RAW" / "modis_20260804_flood.tif")
+    res = scan(tmp_path, extract=False)
+    got = {(g.path.name, g.level) for g in res.gold}
+    assert got == {("modis_20260801_flood.tif", "RAW"), ("modis_20260801_ndvi.tif", "PROCESSED"),
+                   ("gpm_rain_24h_20260801.tif", "RAW"),
+                   ("S1D_IW_GRDH_1SDV_20261203T111409_20_calibrated_VV_crop.tif", "RAW")}
+
+
+def test_d15_raw_level_folders_extracted_from_zip(tmp_path):
+    from orbitkit.scan import _wanted_member
+    assert _wanted_member("modis/RAW/modis_20260801_flood.tif")
+    assert _wanted_member("gpm-imerg\\RAW\\gpm_rain_7d_20260801.tif")
+    assert _wanted_member("sentinel-1/RAW/S1A_IW_GRDH_1SDV_20260801T111409_20_calibrated_VH_crop.tif")
+    assert not _wanted_member("_granule_cache/modis/modis_20260801_flood.tif")
+    assert not _wanted_member("20260801/raw/sentinel1/x.SAFE/S1A_IW_GRDH_1SDV_20260801T111409_20_calibrated_VV.tif")
+    assert not _wanted_member("RAW/modis_20260801_flood.tif")        # a raw/ folder not under a source
+    with zipfile.ZipFile(tmp_path / "ds_raw.zip", "w") as zf:
+        zf.writestr("modis/RAW/modis_20260801_flood.tif", b"x")
+        zf.writestr("_granule_cache/modis/MCDWD_L3_NRT.A2026328.h28v09.061.hdf", b"x")
+    res = scan(tmp_path)
+    assert [g.level for g in res.gold] == ["RAW"]
+    assert not list(tmp_path.rglob("*.hdf"))
+
+
+def test_d15_raw_gold_profile_has_observations(tmp_path):
+    """A GOLD download moved into the D15 layout ({source}/RAW/) gives a RAW series with labels."""
+    import shutil
+    src = make_gold(tmp_path / "src", shape=SMALL, n_dates=4)
+    ds = tmp_path / "ds"
+    for f in src.rglob("*.tif"):
+        if f.name.startswith("S1"):
+            dest = ds / "sentinel-1" / "RAW" / f.name.replace("_lee.tif", "_crop.tif")
+        elif f.name.startswith("gpm"):
+            dest = ds / "gpm-imerg" / "RAW" / f.name
+        else:
+            dest = ds / "modis" / "RAW" / f.name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(f, dest)
+    prof, _, _ = _profile(ds)
+    s = prof.series_by_id()
+    assert s is not None and s.level == "RAW"
+    assert s.n_obs.get("s1_vv", 0) == 4 and s.n_obs.get("modis_flood", 0) >= 1
+    assert prof.components["eda"]["ok"]

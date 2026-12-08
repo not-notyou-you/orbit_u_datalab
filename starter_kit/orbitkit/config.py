@@ -79,7 +79,7 @@ COMMENTS: dict = {
     "run.device": '"auto", "cpu", "cuda" or "mps".',
     "run.output": "Folder for tables, figures, predictions and models.",
     "grid.step": 'Aggregation factor of the analysis grid. "auto" picks it from the grid size and mode.',
-    "label.source": '"s1_vv", "s1_vh", "modis_flood" or "auto" (Sentinel-1 VV when present, else MODIS FLOOD).',
+    "label.source": '"s1_vv", "s1_vh", "modis_flood" or "auto" (Sentinel-1 VV when it has at least 2 or the most label-ready observations, else the source with the most).',
     "label.method": '"fixed" (threshold_db), "otsu" (fitted on the training period only).',
     "label.threshold_db": "Water if backscatter is below this. -15 dB is a common starting value, not a standard.",
     "label.calibrate_tracks": "Time series: fit one threshold per Sentinel-1 track on near-simultaneous pairs.",

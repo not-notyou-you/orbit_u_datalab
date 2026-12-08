@@ -99,7 +99,7 @@ def export(S, P: PXData, R: dict, choose_on: str = "val") -> Path:
     a meta.json describing the inputs."""
     import shutil
     from ..export import write_meta
-    from .evaluate import metrics_tables, test_pool
+    from .evaluate import metrics_tables, quality_warnings, test_pool
     if choose_on != "val":
         print("Note: choosing on anything but validation leaks the test scenes into the choice.")
     key = "val_PR_AUC" if choose_on == "val" else "train_PR_AUC"
@@ -116,7 +116,7 @@ def export(S, P: PXData, R: dict, choose_on: str = "val") -> Path:
         shutil.copy2(f, dest / f.name)
     k = P.test_k[-1]
     tif = _write_geotiff(dest / f"probability_{P.dates[k]:%Y%m%d}.tif", R[best]["maps"][k], P)
-    main, _ = metrics_tables(P, R, test_pool(P, R))
+    main, sub = metrics_tables(P, R, test_pool(P, R))
     extra = {
         "question": "probability that each pixel is water at the next observation",
         "chosen_on": choose_on,
@@ -132,12 +132,15 @@ def export(S, P: PXData, R: dict, choose_on: str = "val") -> Path:
         "split": {"train": len(P.train_k), "val": len(P.val_k), "test": len(P.test_k),
                   "val_start": str(P.dates[P.val_k[0]].date()), "test_start": str(P.dates[P.test_k[0]].date())},
         "example_map": tif.name if tif else None,
+        "quality_warnings": quality_warnings(main, sub),
     }
     metrics = {"validation": {"PR_AUC": info.get("val_PR_AUC"), "F1": info.get("val_F1")},
                "test": main.loc[best].drop(["kind"], errors="ignore").to_dict(),
                "all_models_test": main.reset_index().to_dict(orient="records")}
     p = write_meta(dest, TASK_DIR, best, metrics, S=S, extra=extra)
     print(f"Best model on validation: {best} (threshold {info['threshold']:.3f}). Exported to {dest}")
+    for w in extra["quality_warnings"]:
+        print(w)
     for f in sorted(dest.iterdir()):
         print("  ", f.name)
     return p

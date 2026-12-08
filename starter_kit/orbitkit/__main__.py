@@ -61,6 +61,10 @@ def report(prof, manifest, mode: str = "quick", folder=None, json_path=None) -> 
         if s:
             _w()
             _w(f"Layers in {s.id}: {', '.join(s.layers)}")
+            if s.label_sources:
+                from .labels import choose_source_why
+                src, why = choose_source_why("auto", s.label_sources, s.n_obs)
+                _w(f'Label source if [label] source = "auto": {src}. Why: {why}.')
             if s.tracks:
                 _w("Sentinel-1 tracks")
                 _table([[t["track"], t["direction"], t["rel_orbit"] or "-", t["n"], f"{t['median_coverage']:.0%}"]
@@ -134,7 +138,9 @@ def cmd_init(args) -> int:
     if s:
         explain["data.series"] = f"{s.id} ({max(s.n_obs.values()) if s.n_obs else 0} label-ready observations)"
         if s.label_sources:
-            explain["label.source"] = "available: " + ", ".join(s.label_sources)
+            from .labels import choose_source_why
+            src, why = choose_source_why("auto", s.label_sources, s.n_obs)
+            explain["label.source"] = f"auto would use {src}: {why}"
         if s.grid.get("shape"):
             st = auto_step(tuple(s.grid["shape"]), args.mode)
             explain["grid.step"] = f"auto would use {st} for the {s.grid['shape'][0]} x {s.grid['shape'][1]} grid"

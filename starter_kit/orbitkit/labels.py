@@ -158,10 +158,53 @@ def calibrate_tracks(stack, layer: str, table: pd.DataFrame, region: np.ndarray,
     return out, pd.DataFrame(diag)
 
 
-def choose_source(cfg_source: str, available: list[str]) -> str | None:
+# [label] source = "auto". Sentinel-1 VV is the better label (10 m radar that
+# sees through clouds, against 250 m MODIS with cloud gaps), but a label source
+# is only useful if it has enough label-ready dates: a two-week download with
+# one Sentinel-1 date and several clear MODIS days cannot even run the EDA on
+# Sentinel-1. The rule, the same for every notebook so that prepared data and
+# models always share one label:
+#   1. Sentinel-1 VV when it has at least as many label-ready observations as
+#      any other source (ties go to Sentinel-1), or at least S1_MIN_OBS of them
+#      (2, what the EDA needs: the fewest any component needs);
+#   2. otherwise the source with the most label-ready observations
+#      (MODIS FLOOD before Sentinel-1 VH on a tie).
+# A task that needs more observations than the chosen source has says so and
+# suggests the other source if that one would be enough (rules.evaluate).
+S1_MIN_OBS = 2
+_AUTO_ORDER = ("s1_vv", "modis_flood", "s1_vh")
+_NAMES = {"s1_vv": "Sentinel-1 VV", "s1_vh": "Sentinel-1 VH", "modis_flood": "MODIS FLOOD"}
+
+
+def choose_source_why(cfg_source: str, available: list[str],
+                      n_obs: dict[str, int] | None = None) -> tuple[str | None, str]:
+    """The label source to use and a one-line reason (see the rule above).
+
+    ``n_obs``: label-ready observations per source (``SeriesProfile.n_obs``).
+    Without it "auto" falls back to the fixed order S1 VV, MODIS FLOOD, S1 VH.
+    """
     if cfg_source and cfg_source != "auto":
-        return cfg_source if cfg_source in available else None
-    for s in ("s1_vv", "modis_flood", "s1_vh"):
-        if s in available:
-            return s
-    return None
+        return (cfg_source if cfg_source in available else None), "set in orbitkit.toml"
+    cands = [x for x in _AUTO_ORDER if x in available]
+    if not cands:
+        return None, "the data has no label source"
+    if n_obs is None:
+        return cands[0], "Sentinel-1 VV when present, else MODIS FLOOD"
+    n = {x: int(n_obs.get(x, 0) or 0) for x in cands}
+    counts = ", ".join(f"{_NAMES[x]} {n[x]}" for x in cands)
+    if "s1_vv" in n:
+        others = max((n[x] for x in cands if x != "s1_vv"), default=0)
+        if n["s1_vv"] >= others:
+            return "s1_vv", f"Sentinel-1 VV (10 m radar) has the most label-ready observations ({counts})"
+        if n["s1_vv"] >= S1_MIN_OBS:
+            return "s1_vv", (f"Sentinel-1 VV (10 m radar) preferred: it has at least {S1_MIN_OBS} label-ready "
+                             f"observations, although another source has more ({counts})")
+    best = max(cands, key=lambda x: n[x])      # first in _AUTO_ORDER on a tie
+    why = f"{_NAMES[best]} has the most label-ready observations ({counts})"
+    if "s1_vv" in n:
+        why += f"; Sentinel-1 VV is used only with at least {S1_MIN_OBS} or as many as the others"
+    return best, why
+
+
+def choose_source(cfg_source: str, available: list[str], n_obs: dict[str, int] | None = None) -> str | None:
+    return choose_source_why(cfg_source, available, n_obs)[0]
