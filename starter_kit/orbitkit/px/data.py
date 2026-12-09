@@ -284,7 +284,21 @@ class PXData:
         return np.concatenate([prob_fn(k).ravel()[self.val_pool[self.val_pool[:, 0] == k, 1]] for k in self.val_k])
 
     def fit_scenes(self, n: int) -> list[int]:
-        return [self.train_k[i] for i in np.linspace(0, len(self.train_k) - 1, min(n, len(self.train_k))).astype(int)]
+        """``n`` training scenes spread over the training period for the fit diagnosis.
+
+        Only scenes that hold both water and dry land are used when there are
+        any: PR-AUC is undefined on a scene without water, and a dry-season run
+        of training scenes left the diagnosis table empty ("unknown").
+        """
+        ks = list(self.train_k)
+        mixed = []
+        for k in ks:
+            y, v = self.target(k)
+            pos = int(np.count_nonzero(y[v]))
+            if 0 < pos < int(np.count_nonzero(v)):
+                mixed.append(k)
+        ks = mixed or ks
+        return [ks[i] for i in np.linspace(0, len(ks) - 1, min(n, len(ks))).astype(int)]
 
     def persistence(self, k: int) -> np.ndarray:
         return np.nan_to_num(self.prev_filled(k), nan=0.0).astype(np.float32)

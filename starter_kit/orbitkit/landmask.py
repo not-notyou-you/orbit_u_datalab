@@ -40,6 +40,8 @@ class LandMask:
     occurrence: np.ndarray | None    # JRC water occurrence 0-100, NaN = no data
     method: str
     note: str
+    sea: np.ndarray | None = None          # bool: sea according to land_distance or the fallback
+    unobserved: np.ndarray | None = None   # bool: no valid label value on any date (not sea)
 
     @property
     def share(self) -> float:
@@ -86,24 +88,34 @@ def build(grid: AnalysisGrid, land_distance: str | None = None, water_occurrence
     if land_distance:
         try:
             d = _read_to_grid(land_distance, grid, LAND_NODATA, "average")
-            land = np.isfinite(d) & (d > buffer_m)
-            if valid_any is not None:
-                land &= valid_any
+            land_all = np.isfinite(d) & (d > buffer_m)
+            sea = ~land_all
+            unobs = land_all & ~valid_any if valid_any is not None else np.zeros(grid.shape, bool)
+            land = land_all & ~unobs
             dist = np.where(land, d, np.nan).astype(np.float32)
-            return LandMask(land, dist, occ, "land_distance",
-                            f"land_distance.tif, land = distance > {buffer_m:g} m; {land.mean():.1%} of the grid")
+            note = f"land_distance.tif, land = distance > {buffer_m:g} m: {land_all.mean():.1%} of the grid is land"
+            if unobs.any():
+                note += (f"; {land.mean():.1%} analysed (land observed at least once), "
+                         f"{unobs.mean():.1%} land never observed")
+            return LandMask(land, dist, occ, "land_distance", note, sea, unobs)
         except Exception as exc:
             note_err = f"land_distance.tif unreadable ({type(exc).__name__}); "
     else:
         note_err = ""
 
     base = valid_any if valid_any is not None else np.ones(grid.shape, bool)
+    unobs_all = ~base
+    obs_note = (f"; {base.mean():.1%} of the grid observed at least once, {unobs_all.mean():.1%} never observed"
+                if unobs_all.any() else "")
+    no_sea = np.zeros(grid.shape, bool)
     if fallback == "none":
-        return LandMask(base.copy(), None, occ, "none", note_err + "no land mask: the whole grid is treated as land")
+        return LandMask(base.copy(), None, occ, "none",
+                        note_err + "no land mask: the whole grid is treated as land" + obs_note, no_sea, unobs_all)
     freq = perm_freq if fallback == "modis_permanent" else water_freq
     if freq is None:
         return LandMask(base.copy(), None, occ, "none",
-                        note_err + f"fallback {fallback} needs label frequencies; whole grid used")
+                        note_err + f"fallback {fallback} needs label frequencies; whole grid used" + obs_note,
+                        no_sea, unobs_all)
     from scipy import ndimage
     # Sea speckle, ships and wave texture make single pixels flicker, so the
     # frequency is smoothed over a 5 x 5 window before thresholding, and small
@@ -124,6 +136,8 @@ def build(grid: AnalysisGrid, land_distance: str | None = None, water_occurrence
         for _ in range(3):
             sea |= ndimage.binary_dilation(sea) & raw
     land = base & ~sea
+    unobs = ~base & ~sea
     return LandMask(land, None, occ, fallback,
                     note_err + f"fallback '{fallback}': {sea.mean():.1%} of the grid is persistently dark and "
-                    f"connected to the image edge and is treated as sea")
+                    f"connected to the image edge and is treated as sea"
+                    + (f"; {unobs.mean():.1%} never observed (not sea)" if unobs.any() else ""), sea, unobs)

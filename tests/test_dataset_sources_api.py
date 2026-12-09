@@ -145,17 +145,74 @@ class TestCreateDatasetWithSources:
         assert detail["fusion_strategy"] is None
         assert "FUSION" not in detail["required_tiers"]
 
-    def test_modis_gpm_with_fusion_strategy_rejected(self, api_client, sample_region):
-        """Dulu diterima lalu selesai tanpa satu pun file fusion."""
+    @pytest.mark.parametrize("strategy", ["CO_OCCURRENCE", "HYBRID"])
+    def test_modis_gpm_with_s1_anchored_strategy_rejected(self, api_client, sample_region, strategy):
+        """CO_OCCURRENCE/HYBRID merakit per tanggal S1: tanpa S1 tidak ada
+        tanggal fusi, jadi ditolak dengan alasannya (D37)."""
         resp = api_client.post("/api/datasets", json=_payload(
             sample_region,
             sources={"modis": {"processing": ["PROCESSED"]},
                      "gpm": {"processing": ["PROCESSED"]}},
-            fusion_strategy="FULL_COVERAGE",
+            fusion_strategy=strategy,
         ))
         assert resp.status_code == 422, resp.text
-        assert "fusion needs Sentinel-1" in resp.text
-        assert "MODIS/GPM are still downloaded" in resp.text
+        assert "only fusion_strategy FULL_COVERAGE" in resp.text
+        assert "anchored to Sentinel-1 dates" in resp.text
+
+    def test_modis_gpm_full_coverage_accepted(self, api_client, sample_region):
+        """Fusi tanpa S1 (D37): FULL_COVERAGE, satu stack per hari di grid
+        MODIS. Tier FUSED ikut karena ada sumber PROCESSED."""
+        resp = api_client.post("/api/datasets", json=_payload(
+            sample_region,
+            sources={"modis": {"processing": ["PROCESSED"]},
+                     "gpm": {"processing": ["PROCESSED"]}},
+            fusion_strategy="full_coverage", fusion_output_only=True,
+        ))
+        assert resp.status_code == 201, resp.text
+        detail = api_client.get(f"/api/datasets/{resp.json()['dataset_id']}").json()
+        assert detail["fusion_strategy"] == "FULL_COVERAGE"
+        assert detail["fusion_output_only"] is True
+        assert "FUSED" in detail["required_tiers"]
+
+    def test_raw_only_modis_gpm_full_coverage_gets_fused(self, api_client, sample_region):
+        """D38: dataset yang semua sumbernya RAW tetap berfusi (stack RAW)."""
+        resp = api_client.post("/api/datasets", json=_payload(
+            sample_region,
+            sources={"modis": {"processing": ["RAW"]}, "gpm": {"processing": ["RAW"]}},
+            fusion_strategy="FULL_COVERAGE", fusion_output_only=True,
+        ))
+        assert resp.status_code == 201, resp.text
+        detail = api_client.get(f"/api/datasets/{resp.json()['dataset_id']}").json()
+        # Tanpa tier PROCESSED apa pun: FUSED saja yang ditambahkan.
+        assert detail["required_tiers"] == ["RAW", "ALIGNED", "FUSED"]
+        assert detail["fusion_output_only"] is True
+
+    @pytest.mark.parametrize("strategy", ["CO_OCCURRENCE", "HYBRID"])
+    def test_raw_only_modis_gpm_with_s1_anchored_strategy_rejected(
+        self, api_client, sample_region, strategy
+    ):
+        """Kombinasi yang tidak bisa dirakit builder (tanpa tanggal S1) tetap
+        ditolak 422 pada level RAW, bukan job yang selesai tanpa stack."""
+        resp = api_client.post("/api/datasets", json=_payload(
+            sample_region,
+            sources={"modis": {"processing": ["RAW"]}, "gpm": {"processing": ["RAW"]}},
+            fusion_strategy=strategy,
+        ))
+        assert resp.status_code == 422, resp.text
+        assert "only fusion_strategy FULL_COVERAGE" in resp.text
+
+    @pytest.mark.parametrize("strategy", ["CO_OCCURRENCE", "HYBRID", "FULL_COVERAGE"])
+    def test_raw_only_with_s1_gets_fused(self, api_client, sample_region, strategy):
+        resp = api_client.post("/api/datasets", json=_payload(
+            sample_region,
+            sources={"sentinel1": {"processing": ["RAW"]},
+                     "modis": {"processing": ["RAW"]},
+                     "gpm": {"processing": ["RAW"]}},
+            fusion_strategy=strategy,
+        ))
+        assert resp.status_code == 201, resp.text
+        detail = api_client.get(f"/api/datasets/{resp.json()['dataset_id']}").json()
+        assert detail["required_tiers"] == ["RAW", "ALIGNED", "FUSED"]
 
     def test_fusion_output_only_without_strategy_still_rejected(self, api_client, sample_region):
         resp = api_client.post("/api/datasets", json=_payload(

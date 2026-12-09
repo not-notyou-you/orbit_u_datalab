@@ -363,15 +363,21 @@ def derive_required_tiers(
     NOT NULL dan masih dipakai orchestrator untuk memutuskan tahap mana yang
     dilewati. Fungsi ini yang menjembatani keduanya.
 
-    FUSED hanya ikut kalau ada strategi fusi DAN ada sumber yang PROCESSED:
-    fusi menyusun stack dari artefak COG, jadi dataset yang semua sumbernya
-    RAW-only tidak punya bahan untuk difusikan.
+    FUSED ikut kalau ada strategi fusi, apa pun level sumbernya (D38). Dataset
+    yang semua sumbernya RAW memfusikan artefak ALIGNED-nya menjadi stack
+    level RAW (`fusion_*_<strategi>_raw.h5`), sama dengan stack RAW pada
+    dataset RAW+PROCESSED. Dulu FUSED hanya ikut bila ada sumber PROCESSED,
+    sehingga dataset RAW-only diam-diam tidak berfusi walau memilih strategi.
+
+    Menambah FUSED (rank 4) tidak membuat tahap PROCESSED ikut jalan: S1
+    dipangkas SourcePlan.s1_skip_stages(), MODIS/GPM mengikuti targets() per
+    sumber. Yang ikut terbuka hanya PREVIEW level RAW (lihat D38).
     """
     tiers: set[str] = set()
     for source, levels in configs.items():
         for level in levels:
             tiers.update(_tiers_for(level, source))
-    if with_fusion and tn.COG in tiers:
+    if with_fusion and tiers:
         tiers.add(tn.FUSED)
     return sorted(tiers, key=tn.sort_key)
 
@@ -417,8 +423,9 @@ def _validate_fusion_output_only(value, fusion_strategy: "str | None") -> bool:
 
 
 FUSION_NEEDS_S1_MSG = (
-    "fusion_strategy must be null without sentinel1: fusion needs Sentinel-1 "
-    "as its anchor; MODIS/GPM are still downloaded and processed per day"
+    "without sentinel1 only fusion_strategy FULL_COVERAGE (or null) is allowed: "
+    "CO_OCCURRENCE and HYBRID are anchored to Sentinel-1 dates; MODIS+GPM fusion "
+    "writes one stack per day on the MODIS 500 m grid"
 )
 
 
@@ -437,7 +444,7 @@ def _validate_fusion_strategy(
 
     Raises:
         ValueError: strategi tidak dikenal, hilang padahal sumbernya >1 dan
-            ada sentinel1, terisi padahal tanpa sentinel1, atau
+            ada sentinel1, selain FULL_COVERAGE padahal tanpa sentinel1, atau
             terisi padahal sumbernya cuma 1.
     """
     strategy = None if value is None else str(value).strip().upper()
@@ -445,11 +452,13 @@ def _validate_fusion_strategy(
         strategy = None
 
     if source_count > 1 and not has_sentinel1:
-        # Fusi berjangkar S1 (etl/module5_orchestrator.py, _run_aux_only):
-        # tanpa S1 tidak ada satu pun stack fusi yang ditulis. Menerima
-        # strategi di sini membuat dataset MODIS+GPM tampak "berfusi" lalu
-        # selesai tanpa satu file fusion, jadi ditolak dengan alasannya.
-        if strategy is not None:
+        # Fusi tanpa S1 (D37): satu stack per hari di grid MODIS 500 m, jadi
+        # hanya FULL_COVERAGE yang bermakna -- CO_OCCURRENCE dan HYBRID butuh
+        # tanggal scene S1 sebagai jangkar dan tidak punya apa-apa untuk
+        # dirakit. Null tetap sah: MODIS/GPM diproses per hari tanpa fusi.
+        from etl.fusion_strategies import strategies_without_s1
+
+        if strategy is not None and strategy not in strategies_without_s1():
             raise ValueError(FUSION_NEEDS_S1_MSG)
     elif source_count > 1:
         if strategy is None:

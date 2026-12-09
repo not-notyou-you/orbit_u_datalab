@@ -5,6 +5,7 @@ from __future__ import annotations
 import zipfile
 from datetime import date
 
+import numpy as np
 import pytest
 
 from fixtures import make_dataset, make_gold
@@ -279,3 +280,50 @@ def test_d15_raw_gold_profile_has_observations(tmp_path):
     assert s is not None and s.level == "RAW"
     assert s.n_obs.get("s1_vv", 0) == 4 and s.n_obs.get("modis_flood", 0) >= 1
     assert prof.components["eda"]["ok"]
+
+
+def test_gold_grid_ignores_coarse_rain_grid(tmp_path):
+    """IMERG files on a ~10 km grid must not become the analysis grid (it was 2 x 2)."""
+    import rasterio
+    from affine import Affine
+    root = make_gold(tmp_path, shape=(40, 48), n_dates=10)
+    for f in root.rglob("gpm_rain_*.tif"):
+        with rasterio.open(f) as src:
+            t = src.transform
+        f.unlink()
+        with rasterio.open(f, "w", driver="GTiff", height=2, width=2, count=1, dtype="float32", crs="EPSG:4326",
+                           transform=Affine(t.a * 24, 0, t.c, 0, t.e * 20, t.f), nodata=np.nan) as dst:
+            dst.write(np.ones((2, 2), np.float32), 1)
+    prof, _, _ = _profile(tmp_path)
+    s = prof.series_by_id()
+    assert tuple(s.grid["shape"]) == (40, 48)
+    assert evaluate(M, "px-contextcnn", prof).ok == evaluate(M, "px-contextcnn", prof, grid_hw=(40, 48)).ok
+
+
+def test_suspicious_modis_scene_and_observed_share(tmp_path, monkeypatch):
+    """A MODIS FLOOD scene whose few valid pixels are all flood is reported, and
+    the share of the grid ever observed is in the profile (no pandas FutureWarning)."""
+    import warnings
+    import rasterio
+    monkeypatch.setenv("ORBITKIT_CACHE", str(tmp_path / "cache"))
+    root = make_gold(tmp_path / "d", shape=SMALL, n_dates=6)
+    files = sorted(root.rglob("modis_*_flood.tif"))
+    with rasterio.open(files[2], "r+") as dst:
+        f = np.full(SMALL, 255, np.uint8)
+        f[:4, :6] = 3                      # 24 valid pixels, all flood
+        f[:, 20:] = 255
+        dst.write(f, 1)
+    for p in files:                        # the right part of the grid is never observed
+        with rasterio.open(p, "r+") as dst:
+            a = dst.read(1)
+            a[:, 28:] = 255
+            dst.write(a, 1)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        prof, _, _ = _profile(root)
+    s = prof.series_by_id()
+    assert [x["date"].replace("-", "") for x in s.suspicious] == [files[2].name.split("_")[1]]
+    assert s.suspicious[0]["water_share"] == 1.0
+    assert s.observed_share is not None and s.observed_share < 0.9
+    codes = {i.code for i in prof.issues}
+    assert {"suspicious_scenes", "partly_observed"} <= codes

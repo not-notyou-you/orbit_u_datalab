@@ -21,7 +21,8 @@ import pandas as pd
 from . import config as _config
 from . import labels as _labels
 from . import landmask as _landmask
-from .grid import AnalysisGrid, auto_step, reference_grid
+from . import qc as _qc
+from .grid import AnalysisGrid, analysis_grid
 from .profile import DataProfile, build_profile, label_ready
 from .rules import LABEL_NAMES, evaluate, load_manifest
 from .stack import Stack, build_stack
@@ -103,12 +104,19 @@ def _print_header(S: Session) -> None:
     print(f"Series        : {s.id}  ({s.n_files} files, {s.first_date} to {s.last_date})")
     print(f"Analysis grid : {g.H} x {g.W} pixels, step {g.step}, ~{g.pixel_km() * 1000:,.0f} m per pixel")
     print(f"Land mask     : {S.land.note}")
+    obs_share = getattr(S, "observed_share", None)
+    if obs_share is not None:
+        extra = ("" if obs_share >= 0.9 else
+                 "; the rest was never observed (cloud or outside the swath), which is not sea")
+        print(f"Observed area : {obs_share:.1%} of the grid has a valid label on at least one date{extra}")
     print(f"Label         : {LABEL_NAMES[S.label.source]}, {S.label.describe()}")
     n_use = int(S.table['use'].sum())
     print(f"Observations  : {S.stack.T} loaded, {n_use} used as labelled scenes")
     print(f"Mode          : {S.cfg.get('run.mode')}   output: {S.out}")
     for n in S.cfg.notes + S.notes:
         print(f"  auto: {n}")
+    for n in getattr(S, "qc_warnings", []):
+        print(f"WARNING: {n}")
 
 
 def session(component: str = "core", config: str | Path | None = None, quiet: bool = False,
@@ -142,11 +150,11 @@ def session(component: str = "core", config: str | Path | None = None, quiet: bo
     wo = profile.reference.get("water_occurrence") if wo == "auto" else (None if str(wo).lower() == "none" else wo)
     grid = None
     if s is not None and s.grid.get("shape"):
-        ref_shape, ref_t, ref_crs, origin = reference_grid(s.grid, ld)
         mode = str(cfg.get("run.mode"))
-        st = auto_step(ref_shape, mode, int(cfg.get("grid.target_pixels_full")), int(cfg.get("grid.target_pixels_quick")))
-        cfg.resolve_auto("grid.step", st, f"{ref_shape[0]} x {ref_shape[1]} reference grid ({origin}), {mode} mode")
-        grid = AnalysisGrid(tuple(ref_shape), tuple(ref_t), str(ref_crs), int(cfg.get("grid.step")))
+        g0, origin, st = analysis_grid(s.grid, ld, mode, int(cfg.get("grid.target_pixels_full")),
+                                       int(cfg.get("grid.target_pixels_quick")))
+        cfg.resolve_auto("grid.step", st, f"{g0.ref_shape[0]} x {g0.ref_shape[1]} reference grid ({origin}), {mode} mode")
+        grid = AnalysisGrid(g0.ref_shape, g0.ref_transform, g0.crs, int(cfg.get("grid.step")))
 
     verdict = evaluate(manifest, component, profile, grid.shape if grid else None, label_source)
     if not verdict.ok:
@@ -216,6 +224,25 @@ def session(component: str = "core", config: str | Path | None = None, quiet: bo
     part_t = float(cfg.get("filter.coverage_partial")) * ref_cov
     table["coverage_class"] = np.select([cov >= full_t, cov >= part_t], ["full", "slightly cut"], "heavily cut")
 
+    # ---------------------------------------------------------------- suspicious scenes (MODIS)
+    qc_action = str(cfg.get("filter.suspicious_scenes")).lower()
+    if qc_action not in _qc.ACTIONS:
+        raise KitStop(f"Unknown [filter] suspicious_scenes = {qc_action!r}.", [],
+                      ["Use \"warn\", \"drop\" or \"off\"."])
+    wshare = np.full(stack.T, np.nan)
+    nvalid = np.zeros(stack.T)
+    if not spec.is_sar:
+        for t in np.flatnonzero(ready.values):
+            w = _labels.water(stack.get(layer, t), spec, None)[land.land]
+            ok = np.isfinite(w)
+            nvalid[t] = ok.sum()
+            if ok.any():
+                wshare[t] = float(w[ok].mean())
+    table["water_share_valid"] = wshare
+    susp = (_qc.suspicious(wshare, nvalid, float(cfg.get("filter.suspicious_water_share")))
+            if qc_action != "off" and not spec.is_sar else np.zeros(stack.T, bool))
+    table["suspicious"] = susp
+
     tracks_ok = table.loc[ready.values & (table["track"] != "unknown")]
     drop = cfg.get("filter.drop_tracks")
     if drop == "auto":
@@ -230,6 +257,8 @@ def session(component: str = "core", config: str | Path | None = None, quiet: bo
                          f"{cfg.get('filter.coverage_partial'):.0%} of the best"
                          if drop else "filter.drop_tracks = []: every track covers the area well")
     use = ready.values & (cov >= float(cfg.get("filter.min_coverage"))) & ~table["track"].isin(drop).values
+    if qc_action == "drop":
+        use &= ~susp
     table["use"] = use
     if cfg.get("filter.dedup_same_day"):
         # two acquisitions on one calendar day: keep the one covering more land
@@ -248,6 +277,14 @@ def session(component: str = "core", config: str | Path | None = None, quiet: bo
     S = Session(cfg=cfg, profile=profile, stack=stack, grid=grid, table=table, land=land, label=spec,
                 px_area=grid.px_area_km2(), out=out, component=component)
     S.ready = ready.values
+    S.observed_share = float(valid_any.mean())
+    S.qc_warnings = []
+    if susp.any():
+        idx = np.flatnonzero(susp)
+        S.qc_warnings.append(f"{len(idx)} suspicious scene(s), almost all water where observed: "
+                       + _qc.describe(table["date"].values[idx], wshare[idx],
+                                      np.array([np.isfinite(stack.get(layer, t)).mean() for t in idx]))
+                       + "; " + _qc.action_text(qc_action))
     S.water_freq_all = wfreq
     if not quiet:
         _print_header(S)

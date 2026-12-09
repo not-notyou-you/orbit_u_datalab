@@ -308,6 +308,10 @@ def _download_with_retry(
     last_exc: Exception | None = None
 
     for attempt in range(1, MAX_RETRIES + 1):
+        # Cek pembatalan sebelum tiap attempt DAN per chunk di bawah: dulu
+        # cancel cuma terbaca orkestrator per hari, sesudah semua granule
+        # hari itu selesai diunduh (~10 menit untuk satu hari MODIS).
+        dg.raise_if_cancelled(item_label or out_path.name)
         attempt_started = time.monotonic()
         retry_after = None
         _plog_event(
@@ -329,6 +333,7 @@ def _download_with_retry(
                 guard = dg.StallGuard()
                 with open(tmp_path, "wb") as f:
                     for chunk in r.iter_content(chunk_size=dg.CHUNK_SIZE):
+                        dg.raise_if_cancelled(item_label or out_path.name)
                         f.write(chunk)
                         downloaded += len(chunk)
                         guard.update(len(chunk))
@@ -365,6 +370,12 @@ def _download_with_retry(
             )
             return checksum
 
+        except dg.DownloadCancelled:
+            # .part dibuang: ini bukan unduhan yang bisa dilanjutkan (nama
+            # .part unik per thread), dan menyisakannya cuma memakan disk.
+            tmp_path.unlink(missing_ok=True)
+            logger.info("[M8] unduhan dibatalkan: %s", out_path.name)
+            raise
         except Exception as exc:
             last_exc = exc
             not_found = isinstance(exc, requests.exceptions.HTTPError) and (

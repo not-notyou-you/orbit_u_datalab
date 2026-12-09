@@ -166,6 +166,36 @@ def cleanup_tmp_downloads() -> int:
 GRANULE_CACHE_DIRNAME = "_granule_cache"
 SCRATCH_DIRNAME = "_work"
 
+
+
+def is_internal_path(rel: Path) -> bool:
+    """Apakah path (relatif ke root dataset) adalah berkas kerja internal (D39).
+
+    Cache granule MODIS/GPM, folder scratch, folder _tmp* dan unduhan setengah
+    jadi (.part) bukan hasil dataset: tidak ikut ZIP unduhan dan tidak dihitung
+    di ukuran dataset. Dataset 7 sempat jadi ZIP 6 GB padahal hasilnya ~2 MB.
+    """
+    parts = Path(rel).parts
+    if any(p in (GRANULE_CACHE_DIRNAME, SCRATCH_DIRNAME) or p.startswith("_tmp")
+           for p in parts[:-1]):
+        return True
+    return bool(parts) and parts[-1].endswith(".part")
+
+
+def deliverable_files(dataset_root: Path, files) -> list[Path]:
+    """`files` tanpa berkas kerja internal (lihat is_internal_path)."""
+    root = Path(dataset_root)
+    out = []
+    for f in files:
+        try:
+            rel = Path(f).relative_to(root)
+        except ValueError:
+            rel = Path(Path(f).name)
+        if not is_internal_path(rel):
+            out.append(Path(f))
+    return out
+
+
 # Label scene semu untuk cache granule di listing berkas API.
 GRANULE_CACHE_LABEL = "(granule cache)"
 

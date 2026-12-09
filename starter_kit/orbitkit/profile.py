@@ -26,7 +26,8 @@ import numpy as np
 import pandas as pd
 
 from . import __version__
-from .reader import Observation, layer_grid, observations, valid_fraction
+from . import qc as _qc
+from .reader import Observation, layer_grid, observations, read_raw, valid_fraction, valid_mask
 from .scan import ScanResult, scan
 from .tracks import assign_tracks
 
@@ -73,6 +74,8 @@ class SeriesProfile:
     s1_offsets: dict[str, int]
     sources: list[str]
     label_gap_days: dict = field(default_factory=dict)   # label source -> median gap (days) between label-ready dates
+    observed_share: float | None = None   # share of the grid with a valid MODIS FLOOD value on at least one date
+    suspicious: list = field(default_factory=list)       # MODIS FLOOD scenes that are almost all water
 
 
 @dataclass
@@ -137,11 +140,49 @@ def _save_cache(root: Path, cache: dict) -> None:
         pass  # read-only kit folder: profile still works, just slower next time
 
 
+FLOOD_WATER_CLASSES = (1, 2, 3)
+
+
+def _flood_facts(o: Observation, max_pixels: int = 40_000) -> dict:
+    """Water share of the valid MODIS FLOOD pixels and a small packed validity
+    mask (strided read), so the check can report suspicious scenes and how much
+    of the grid is ever observed without loading the full stack."""
+    import base64
+    try:
+        shape = o.shape
+        if shape is None:
+            import rasterio
+            with rasterio.open(o.layers["modis/FLOOD"].path) as src:
+                shape = (src.height, src.width)
+        stride = max(1, int(np.ceil(np.sqrt(shape[0] * shape[1] / max_pixels))))
+        arr, _, _, nodata = read_raw(o, "modis/FLOOD", stride)
+        m = valid_mask(arr, nodata)
+        n = int(m.sum())
+        water = float(np.isin(arr[m], FLOOD_WATER_CLASSES).mean()) if n else None
+        return {"flood_water": water, "flood_nvalid": n, "flood_mask_shape": list(m.shape),
+                "flood_mask": base64.b64encode(np.packbits(m.ravel())).decode("ascii")}
+    except Exception:
+        return {"flood_water": None, "flood_nvalid": 0, "flood_mask_shape": None, "flood_mask": None}
+
+
+def _unpack_mask(hit: dict):
+    import base64
+    shp = hit.get("flood_mask_shape")
+    if not shp or not hit.get("flood_mask"):
+        return None
+    bits = np.unpackbits(np.frombuffer(base64.b64decode(hit["flood_mask"]), np.uint8))
+    return bits[: shp[0] * shp[1]].reshape(shp).astype(bool)
+
+
 def observation_table(obs: list[Observation], root: Path) -> pd.DataFrame:
-    """One row per observation with coverage fractions and acquisition facts."""
+    """One row per observation with coverage fractions and acquisition facts.
+
+    ``df.attrs["observed_share"]`` maps each series to the share of the grid
+    that has a valid MODIS FLOOD value on at least one date."""
     cache = _load_cache(root)
     files_cache = cache.setdefault("files", {})
     rows = []
+    unions: dict[str, dict] = {}
     for i, o in enumerate(obs):
         key = "|".join(f"{p}:{_sig(p)}" for p in o.files) + f"|{o.series}"
         hit = files_cache.get(key)
@@ -149,22 +190,35 @@ def observation_table(obs: list[Observation], root: Path) -> pd.DataFrame:
             hit = {name: (valid_fraction(o, layer) if o.has(layer) else None)
                    for name, layer in COVERAGE_LAYERS.items()}
             files_cache[key] = hit
+        if o.has("modis/FLOOD") and "flood_water" not in hit:
+            hit.update(_flood_facts(o))
+        m = _unpack_mask(hit) if (hit.get("flood_cov") or 0) > 0 else None
+        if m is not None:
+            u = unions.setdefault(o.series, {})
+            k = m.shape
+            u[k] = (u[k] | m) if k in u else m
         rows.append({
             "i": i, "date": pd.Timestamp(o.date), "series": o.series, "strategy": o.strategy,
             "level": o.level, "fmt": o.fmt, "layout": o.layout,
             "acq_utc": pd.Timestamp(o.acq_utc) if o.acq_utc else pd.NaT,
             "s1_offset_days": o.s1_offset_days, "satellite": o.satellite, "abs_orbit": o.abs_orbit,
             "has_rain": any(k.startswith("gpm/") for k in o.layers),
-            **hit,
+            **{k: v for k, v in hit.items() if not k.startswith("flood_mask")},
         })
     _save_cache(root, cache)
     df = pd.DataFrame(rows)
+    # the most common mask shape per series (grid variants are rare)
+    df.attrs["observed_share"] = {sid: float(max(u.values(), key=lambda a: a.size).mean())
+                                  for sid, u in unions.items() if u}
     if len(df):
         df["acq_utc"] = pd.to_datetime(df["acq_utc"], utc=True)
         df["s1_offset_days"] = pd.to_numeric(df["s1_offset_days"], errors="coerce")
         df["abs_orbit"] = pd.to_numeric(df["abs_orbit"], errors="coerce")
         # acquisition time only describes Sentinel-1 when S1 is actually there
-        no_s1 = ~(df["s1_cov"].fillna(0) > 0)
+        for c in list(COVERAGE_LAYERS) + ["flood_water"]:
+            if c in df:
+                df[c] = pd.to_numeric(df[c], errors="coerce")
+        no_s1 = ~(df["s1_cov"].fillna(0.0) > 0)
         df.loc[no_s1, "acq_utc"] = pd.NaT
     return df
 
@@ -199,8 +253,11 @@ def grid_summary(obs: list[Observation]) -> dict:
         else:
             # GOLD: MODIS/GPM COGs sit on the dataset's AOI grid; Sentinel-1 COGs
             # sit on each scene's own footprint, so they are the last resort.
-            lay = next((n for n in o.layers if not n.startswith("sentinel1/")), None) or next(iter(o.layers))
-            k = _grid_key(*layer_grid(o, lay))
+            # Among MODIS and GPM take the finest grid: IMERG cells are ~11 km,
+            # which over a small AOI is a 2 x 2 grid.
+            lays = [n for n in o.layers if not n.startswith("sentinel1/")] or list(o.layers)
+            grids = [layer_grid(o, n) for n in lays]
+            k = _grid_key(*min(grids, key=lambda g: abs(g[1][0]) if g[1] else float("inf")))
         counts[k] = counts.get(k, 0) + 1
     if not counts:
         return {}
@@ -249,7 +306,7 @@ def build_series(sid: str, obs: list[Observation], df: pd.DataFrame, lon: float)
         label_gap_days[k] = float(g.median()) if len(g) else None
     same_day = int(label_ready(sdf, "s1_vv").sum()) if "s1_vv" in label_sources else 0
 
-    s1 = sdf[sdf["s1_cov"].fillna(0) > 0]
+    s1 = sdf[sdf["s1_cov"].fillna(0.0) > 0]
     tracks = []
     if len(s1):
         tdf = assign_tracks(s1, lon)
@@ -266,6 +323,15 @@ def build_series(sid: str, obs: list[Observation], df: pd.DataFrame, lon: float)
     for v, c in offs.dropna().astype(int).value_counts().sort_index().items():
         s1_offsets[str(v)] = int(c)
     first, last = sdf["date"].min(), sdf["date"].max()
+    suspicious = []
+    if "flood_water" in sdf and "modis_flood" in label_sources:
+        fl = sdf[sdf["flood_cov"].fillna(0.0) > 0]
+        if len(fl):
+            flag = _qc.suspicious(fl["flood_water"].values, fl["flood_cov"].values)
+            for _, r in fl[flag].iterrows():
+                suspicious.append({"date": r["date"].date().isoformat(), "water_share": round(float(r["flood_water"]), 4),
+                                   "valid_share": round(float(r["flood_cov"]), 4)})
+    obs_share = df.attrs.get("observed_share", {}).get(sid)
     return SeriesProfile(
         id=sid, strategy=sid.split("/")[0], level=sid.split("/")[1], fmt=sobs[0].fmt,
         layouts=sorted({o.layout for o in sobs}), n_files=len(sobs),
@@ -274,6 +340,7 @@ def build_series(sid: str, obs: list[Observation], df: pd.DataFrame, lon: float)
         label_sources=label_sources, n_obs=n_obs, n_obs_same_day=same_day,
         median_gap_days=float(gaps.median()) if len(gaps) else None,
         grid=grid_summary(sobs), tracks=tracks, s1_offsets=s1_offsets,
+        observed_share=None if obs_share is None else round(obs_share, 4), suspicious=suspicious,
         sources=sorted({s for o in sobs for s in o.sources} or
                        {k.split("/")[0].upper() for k in all_layers}),
         label_gap_days=label_gap_days,
@@ -377,8 +444,23 @@ def _series_issues(prof: DataProfile) -> None:
         add(Issue("warning", "no_land_distance",
                   "land_distance.tif not found: sea and land cannot be told apart for sure. A fallback "
                   "mask (dark pixels connected to the image edge) is used.",
-                  "Download the full dataset ZIP from DataLab (it includes masks/land_distance.tif) "
-                  "and put it in the same folder. Inland areas can set [landmask] fallback = \"none\"."))
+                  "Look for masks/land_distance.tif in the full dataset ZIP from DataLab and put it in the data "
+                  "folder. If your ZIP has no masks/ folder (older datasets), ask the DataLab admin to rebuild the "
+                  "dataset. Inland areas without sea can simply set [landmask] fallback = \"none\"."))
+    if s.observed_share is not None and s.observed_share < 0.9:
+        add(Issue("warning" if s.observed_share < 0.5 else "info", "partly_observed",
+                  f"Only {s.observed_share:.0%} of the grid has a valid MODIS FLOOD value on at least one date; "
+                  f"the other {1 - s.observed_share:.0%} was never observed (cloud, or outside the swath), "
+                  "which is not the same as sea. Areas and statistics refer to the observed part only.",
+                  "Normal for cloudy regions and short periods; a longer period observes more of the area."))
+    if s.suspicious:
+        add(Issue("warning", "suspicious_scenes",
+                  f"{len(s.suspicious)} MODIS FLOOD scene(s) are almost all water in the pixels that were observed: "
+                  + _qc.describe([d["date"] for d in s.suspicious], [d["water_share"] for d in s.suspicious],
+                                 [d["valid_share"] for d in s.suspicious])
+                  + ". This is usually cloud or shadow read as flood, not a real flood.",
+                  "By default they are kept and flagged. To leave them out set [filter] suspicious_scenes = "
+                  "\"drop\" in orbitkit.toml."))
     if s.strategy == "FULL_COVERAGE" and "s1_vv" in s.label_sources:
         n_none = s.s1_offsets.get("none", 0)
         add(Issue("info", "full_coverage",

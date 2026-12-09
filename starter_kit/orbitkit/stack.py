@@ -134,7 +134,7 @@ def build_stack(obs: list[Observation], table: pd.DataFrame, grid: AnalysisGrid,
     it = range(T)
     if progress:
         try:
-            from tqdm.auto import tqdm
+            from tqdm.std import tqdm  # plain text bar: no ipywidgets needed, no IProgress warning
             it = tqdm(it, desc="Loading scenes onto the analysis grid")
         except ImportError:
             pass

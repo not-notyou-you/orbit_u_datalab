@@ -89,3 +89,33 @@ def test_cleanup_tmp_downloads_hanya_menghapus_zip_unduhan(data_root):
 
 def test_cleanup_tanpa_folder_tidak_error(data_root):
     assert fm.cleanup_tmp_downloads() == 0
+
+
+def test_zip_tidak_memuat_cache_granule_dan_folder_kerja(
+    api_client, db_client, sample_dataset, data_root,
+):
+    """D39: _granule_cache, _work, _tmp* dan .part tidak ikut ZIP mana pun."""
+    import io
+
+    root = _dataset_root(db_client, sample_dataset)
+    for rel in ("_granule_cache/modis/g.hdf", "_work/x.tif", "_tmp_abc/y.tif",
+                "2024-01-01/z.tif.part"):
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_bytes(b"cache")
+    (root / "masks").mkdir()
+    (root / "masks" / "land_distance.tif").write_bytes(b"m")
+
+    resp = api_client.get(f"/api/datasets/{sample_dataset}/download")
+    assert resp.status_code == 200
+    names = sorted(zipfile.ZipFile(io.BytesIO(resp.content)).namelist())
+    assert names == ["2024-01-01/a.txt", "masks/land_distance.tif"]
+
+
+def test_is_internal_path():
+    from pathlib import Path
+
+    assert fm.is_internal_path(Path("_granule_cache/gpm/a.nc4"))
+    assert fm.is_internal_path(Path("modis/_tmp1/a.tif"))
+    assert fm.is_internal_path(Path("a.tif.part"))
+    assert not fm.is_internal_path(Path("masks/land_distance.tif"))
+    assert not fm.is_internal_path(Path("_tmp_name_file.tif"))

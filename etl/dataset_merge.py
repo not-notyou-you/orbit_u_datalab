@@ -170,6 +170,15 @@ class StackInfo:
     layers: tuple[str, ...]
     fusion_strategy: str | None
     size_bytes: int
+    # RAW atau PROCESSED. Satu dataset menulis keduanya untuk tanggal yang sama
+    # (fusion_*_raw.h5 dan fusion_*_processed.h5) di grid yang sama persis;
+    # tanpa membedakan level, keduanya masuk satu kelompok dan memblokir
+    # penggabungan dataset lain (lapisannya berbeda). Stack lama tanpa atribut
+    # ini dianggap PROCESSED, satu-satunya level yang ditulis sebelum RAW ada.
+    processing_level: str = "PROCESSED"
+    # "s1" (grid raster Sentinel-1) atau "modis" (grid MODIS 500 m, stack
+    # tanpa S1; D37). Stack lama tanpa atribut `grid_family` selalu ber-S1.
+    grid_family: str = "s1"
 
     @property
     def west(self) -> float:
@@ -277,6 +286,8 @@ def read_stack_info(path: Path, dataset_id: int, dataset_name: str) -> StackInfo
                 layers=layers,
                 fusion_strategy=_as_str(strategy) if strategy is not None else None,
                 size_bytes=path.stat().st_size,
+                processing_level=_as_str(attrs.get("processing_level", "PROCESSED")).upper(),
+                grid_family=_as_str(attrs.get("grid_family", "s1")).lower(),
             )
     except (OSError, KeyError, ValueError) as exc:
         logger.warning("[%s] %s tidak terbaca: %s", MODULE, path.name, exc)
@@ -320,12 +331,23 @@ def check_mergeable(stacks: list[StackInfo]) -> MergeCandidate:
     base = stacks[0]
     base_sig = base.signature()
 
+    family_label = {"s1": "the Sentinel-1 grid", "modis": "the MODIS 500 m grid (no Sentinel-1)"}
     for s in stacks[1:]:
+        if s.grid_family != base.grid_family:
+            # Diperiksa sebelum grid: alasannya lebih jelas daripada "tidak
+            # sejajar", dan memang tidak bisa diperbaiki dengan menyejajarkan.
+            cand.blocked_reason = (
+                f"{s.dataset_name} is on {family_label.get(s.grid_family, s.grid_family)} "
+                f"but {base.dataset_name} is on "
+                f"{family_label.get(base.grid_family, base.grid_family)}. Stacks with "
+                "and without Sentinel-1 cannot be merged."
+            )
+            return cand
         if not base_sig.compatible_with(s.signature()):
             cand.blocked_reason = (
                 f"The grid of {s.dataset_name} is not aligned with {base.dataset_name}. "
                 "Merging was cancelled because it would need to resample, and resampling "
-                "changes backscatter values."
+                "changes the pixel values."
             )
             return cand
         if s.layers != base.layers:
@@ -741,10 +763,16 @@ def merge_stacks(
         ]
         out.attrs["aoi_bbox"] = list(out.attrs["grid_bbox"])
         out.attrs["grid_offset_row_col"] = [0, 0]
-        out.attrs["processing_level"] = "PROCESSED"
+        # Level ikut stack masukan: kandidat dikelompokkan per (tanggal,
+        # level), jadi gabungan stack RAW (dataset RAW-only, D38) tetap RAW.
+        # Campuran tidak pernah lolos find_candidates; kalau dipanggil
+        # langsung dengan campuran, PROCESSED seperti perilaku lama.
+        levels = {s.processing_level for s in stacks}
+        out.attrs["processing_level"] = levels.pop() if len(levels) == 1 else "PROCESSED"
         out.attrs["processing_datetime"] = datetime.now(timezone.utc).isoformat()
         if stacks[0].fusion_strategy:
             out.attrs["fusion_strategy"] = stacks[0].fusion_strategy
+        out.attrs["grid_family"] = stacks[0].grid_family
         # Provenance: dari mana potongannya datang, dan di piksel mana
         # masing-masing ditaruh. Tanpa ini berkas gabungan tidak bisa
         # menjelaskan dirinya, dan D16 jadi tidak bisa ditelusuri dari data.
@@ -810,25 +838,84 @@ def collect_stacks(datasets: list[dict]) -> list[StackInfo]:
     return out
 
 
-def find_candidates(datasets: list[dict]) -> list[MergeCandidate]:
-    """Kelompokkan stack jadi kandidat penggabungan, satu per tanggal per grid.
+def _compat_key(s: StackInfo) -> tuple:
+    """Semua yang harus sama supaya `check_mergeable` meloloskan dua stack:
+    kisi grid (crs, ukuran piksel, fase -- origin boleh beda), strategi, dan
+    himpunan lapisan. Level pemrosesan sudah dipisah lebih dulu."""
+    return (s.grid_family, s.signature().key(), s.fusion_strategy, s.layers)
 
-    Dua stack masuk kelompok yang sama kalau grid-nya sejajar DAN tanggalnya
-    sama. Tanggal yang cuma dipunyai satu dataset tidak muncul sebagai
-    kandidat -- tidak ada yang perlu digabung di sana.
+
+def one_per_dataset(stacks: list[StackInfo]) -> list[StackInfo]:
+    """Satu stack per dataset, PROCESSED didahulukan.
+
+    Dataset menulis stack RAW dan PROCESSED untuk tanggal yang sama; yang
+    digabung adalah PROCESSED (deliverable). RAW hanya dipakai kalau dataset
+    itu memang tidak punya PROCESSED untuk tanggal tersebut.
+    """
+    best: dict[int, StackInfo] = {}
+    for s in stacks:
+        cur = best.get(s.dataset_id)
+        if cur is None or (cur.processing_level != "PROCESSED"
+                           and s.processing_level == "PROCESSED"):
+            best[s.dataset_id] = s
+    return [best[k] for k in sorted(best)]
+
+
+def find_candidates(datasets: list[dict]) -> list[MergeCandidate]:
+    """Kelompokkan stack jadi kandidat penggabungan per tanggal, per grid.
+
+    Untuk tiap (tanggal, level pemrosesan), stack dibagi menurut grid yang
+    cocok (`datasets.fusion_grid` yang dipaku menentukan transform stack, jadi
+    fase kisinya sama untuk strip yang dipaku ke grid yang sama), strategi
+    fusion, dan himpunan lapisan. Setiap kelompok dengan >=2 dataset adalah
+    kandidat yang bisa digabung.
+
+    Stack yang tidak punya pasangan tidak dibuang diam-diam: kalau tanggal itu
+    juga dipunyai dataset lain, ia muncul sebagai kandidat TERHALANG beserta
+    alasannya (grid tidak sejajar, lapisan/strategi beda). Dulu semua stack
+    satu tanggal dimasukkan satu kelompok, sehingga satu dataset yang tidak
+    cocok (atau stack RAW-nya) memblokir pasangan lain yang sebenarnya cocok.
+    Tanggal yang cuma dipunyai satu dataset tetap bukan kandidat.
     """
     stacks = collect_stacks(datasets)
 
-    buckets: dict[tuple, list[StackInfo]] = {}
+    by_date_level: dict[tuple[str, str], list[StackInfo]] = {}
     for s in stacks:
-        buckets.setdefault((s.signature().key(), s.date_key), []).append(s)
+        by_date_level.setdefault((s.date_key, s.processing_level), []).append(s)
 
-    candidates = []
-    for (_, date_key), group in sorted(buckets.items(), key=lambda kv: kv[0][1]):
-        if len(group) < 2:
+    candidates: list[MergeCandidate] = []
+    for (date_key, _level), group in sorted(by_date_level.items()):
+        if len({s.dataset_id for s in group}) < 2:
             continue
-        group.sort(key=lambda s: s.dataset_id)
-        candidates.append(check_mergeable(group))
+        buckets: dict[tuple, list[StackInfo]] = {}
+        for s in sorted(group, key=lambda s: (s.dataset_id, str(s.path))):
+            buckets.setdefault(_compat_key(s), []).append(s)
+
+        ready: list[MergeCandidate] = []
+        leftovers: list[StackInfo] = []
+        for bucket in buckets.values():
+            members = one_per_dataset(bucket)
+            if len(members) >= 2:
+                ready.append(check_mergeable(members))
+            else:
+                leftovers.extend(members)
+
+        blocked: list[MergeCandidate] = []
+        if len({s.dataset_id for s in leftovers}) >= 2:
+            # Beberapa dataset sama-sama tanpa pasangan: tunjukkan sebagai satu
+            # kandidat terhalang, alasannya dari pemeriksaan kelayakan biasa.
+            blocked.append(check_mergeable(one_per_dataset(leftovers)))
+        elif leftovers and ready:
+            # Satu dataset tersisa sementara dataset lain bisa digabung:
+            # jelaskan kenapa ia tidak ikut, terhadap kelompok pertama.
+            for s in one_per_dataset(leftovers):
+                cand = check_mergeable([s] + ready[0].stacks)
+                if cand.mergeable:  # tidak mungkin, tapi jangan menyesatkan
+                    cand.blocked_reason = "Not grouped with the other datasets."
+                blocked.append(cand)
+
+        candidates.extend(ready)
+        candidates.extend(blocked)
     return candidates
 
 
@@ -847,6 +934,7 @@ def describe_candidates(datasets: list[dict]) -> dict:
         "candidates": [
             {
                 "date": c.date_key,
+                "processing_level": c.stacks[0].processing_level if c.stacks else None,
                 "mergeable": c.mergeable,
                 "blocked_reason": c.blocked_reason,
                 "warnings": c.warnings,

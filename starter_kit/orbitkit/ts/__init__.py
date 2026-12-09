@@ -118,7 +118,7 @@ def export(S, T: TSData, results: dict, choose_on: str = "val") -> Path:
                   "val_start": str(T.obs.at[int(T.idx_val[0]), "date"].date()),
                   "test_start": str(T.obs.at[int(T.idx_test[0]), "date"].date())},
         "notes": T.notes,
-        "quality_warnings": quality_warnings(tt.reset_index()),
+        "quality_warnings": quality_warnings(tt.reset_index(), results, T.y_total[T.idx_train]),
     }
     L = info.get("L")
     if info.get("kind") != "baseline" and L:

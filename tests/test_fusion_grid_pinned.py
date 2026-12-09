@@ -81,14 +81,14 @@ def capture_pin(monkeypatch):
     """Sambungkan _pin_grid ke penyimpanan palsu."""
     real_pin = m9._pin_grid
 
-    def pin(db, dataset_id, transform, crs, shape, origin):
+    def pin(db, dataset_id, transform, crs, shape, origin, family="s1"):
         if db is None:
             return
         db.store["_pending"] = {
             "transform": [transform.a, transform.b, transform.c,
                           transform.d, transform.e, transform.f],
             "height": int(shape[0]), "width": int(shape[1]),
-            "crs": str(crs), "origin": origin,
+            "crs": str(crs), "origin": origin, "family": family,
         }
         with db.session() as sess:
             sess.execute(None)

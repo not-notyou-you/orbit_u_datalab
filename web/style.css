@@ -1452,6 +1452,7 @@ body.lightbox-open { overflow: hidden; }
 
 .preview-opts .option-row, .fusion-list .option-row { margin-bottom: 10px; }
 .fusion-list .option-label { font-family: var(--font-mono); letter-spacing: 0.04em; }
+.fusion-list .option-row.is-disabled { opacity: 0.45; cursor: not-allowed; }
 
 /* ---- Ringkasan langkah 4 ---- */
 .wizard-review {
@@ -1833,6 +1834,18 @@ body.lightbox-open { overflow: hidden; }
 }
 
 .merge-done { font-size: 12px; color: var(--cyan); }
+
+/* Kandidat terhalang: tampil redup dengan alasannya, tanpa tombol. Bukan
+   kotak berborder -- ini teks status, bukan input. */
+.merge-row-blocked .merge-date,
+.merge-row-blocked .merge-sources { opacity: 0.7; }
+.merge-blocked-tag { font-size: 12px; color: var(--text-dim); }
+.merge-blocked {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-dim);
+}
 
 .btn-sm {
   padding: 6px 12px;

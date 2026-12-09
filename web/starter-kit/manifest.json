@@ -1,21 +1,21 @@
 {
  "name": "Orbit-U Starter Kit",
  "version": "1.0.0",
- "content_sha256": "98a85f3fc126447731362a0a36b768ab59c3d79fd87c2b760f4d648bff419b3c",
+ "content_sha256": "0bf492c6c30ce8ad6c1b27f93beb955e2a2a8f3e1c9a49aeba5c207dddad9546",
  "top_folder": "orbitu-starter-kit",
  "patch_min_px": 16,
  "full_zip": {
   "file": "orbitu-starter-kit.zip",
-  "bytes": 153675,
-  "sha256": "0a6274a5b8dd8557adbd08ea885a7a8f83f71c31a5b3dedcc222d3c559bea4d6",
-  "files": 59
+  "bytes": 159348,
+  "sha256": "5683258c114612c8b848d1e11de514d85b44ff30201e8e444e1a38fd51659931",
+  "files": 60
  },
  "files_bundle": "files.json",
  "file_bytes": {
   "CREDITS.md": 2140,
   "LICENSE": 1072,
-  "README.md": 10022,
-  "manifest.toml": 7463,
+  "README.md": 10353,
+  "manifest.toml": 7481,
   "notebooks/00_check_data.ipynb": 6382,
   "notebooks/01_eda.ipynb": 10551,
   "notebooks/px_02_prepare.ipynb": 5877,
@@ -31,42 +31,43 @@
   "notebooks/ts_12_svr.ipynb": 2708,
   "notebooks/ts_20_lstm.ipynb": 3539,
   "notebooks/ts_21_cnn1d.ipynb": 3600,
-  "notebooks/ts_90_evaluate.ipynb": 7618,
+  "notebooks/ts_90_evaluate.ipynb": 7846,
   "notebooks/ts_99_export.ipynb": 1909,
-  "orbitkit.example.toml": 3564,
+  "orbitkit.example.toml": 3840,
   "orbitkit/__init__.py": 1946,
-  "orbitkit/__main__.py": 8601,
-  "orbitkit/config.py": 8906,
+  "orbitkit/__main__.py": 9102,
+  "orbitkit/config.py": 9311,
   "orbitkit/dl.py": 2407,
-  "orbitkit/eda.py": 38069,
+  "orbitkit/eda.py": 38595,
   "orbitkit/export.py": 4948,
-  "orbitkit/grid.py": 7350,
+  "orbitkit/grid.py": 8012,
   "orbitkit/labels.py": 9270,
-  "orbitkit/landmask.py": 5699,
+  "orbitkit/landmask.py": 6652,
   "orbitkit/metrics.py": 3605,
-  "orbitkit/nb.py": 15968,
+  "orbitkit/nb.py": 17827,
   "orbitkit/plotting.py": 4156,
-  "orbitkit/profile.py": 16967,
+  "orbitkit/profile.py": 21809,
   "orbitkit/px/__init__.py": 6995,
   "orbitkit/px/baselines.py": 345,
-  "orbitkit/px/data.py": 13925,
+  "orbitkit/px/data.py": 14485,
   "orbitkit/px/deep.py": 9510,
   "orbitkit/px/evaluate.py": 22667,
   "orbitkit/px/tabular.py": 3685,
+  "orbitkit/qc.py": 1907,
   "orbitkit/reader.py": 12039,
-  "orbitkit/rules.py": 9386,
+  "orbitkit/rules.py": 9504,
   "orbitkit/runtime.py": 4444,
   "orbitkit/scan.py": 10522,
   "orbitkit/split.py": 2206,
-  "orbitkit/stack.py": 6725,
-  "orbitkit/stats.py": 6252,
+  "orbitkit/stack.py": 6786,
+  "orbitkit/stats.py": 6303,
   "orbitkit/tracks.py": 4035,
-  "orbitkit/ts/__init__.py": 6023,
+  "orbitkit/ts/__init__.py": 6056,
   "orbitkit/ts/baselines.py": 1828,
   "orbitkit/ts/conventional.py": 4288,
   "orbitkit/ts/data.py": 24397,
   "orbitkit/ts/deep.py": 8632,
-  "orbitkit/ts/evaluate.py": 17643,
+  "orbitkit/ts/evaluate.py": 20783,
   "requirements/core.txt": 207,
   "requirements/dl.txt": 147,
   "requirements/eda.txt": 94,
@@ -108,6 +109,7 @@
     "orbitkit/runtime.py",
     "orbitkit/export.py",
     "orbitkit/nb.py",
+    "orbitkit/qc.py",
     "notebooks/00_check_data.ipynb",
     "requirements/core.txt"
    ],
@@ -119,8 +121,8 @@
    "notebooks": [
     "00_check_data"
    ],
-   "bytes": 173875,
-   "closure_bytes": 173875
+   "bytes": 185859,
+   "closure_bytes": 185859
   },
   {
    "id": "infra-tabular",
@@ -149,7 +151,7 @@
    "gpu": "no",
    "notebooks": [],
    "bytes": 118,
-   "closure_bytes": 173993
+   "closure_bytes": 185977
   },
   {
    "id": "infra-dl",
@@ -179,7 +181,7 @@
    "gpu": "optional",
    "notebooks": [],
    "bytes": 2554,
-   "closure_bytes": 176429
+   "closure_bytes": 188413
   },
   {
    "id": "eda",
@@ -214,8 +216,8 @@
    "notebooks": [
     "01_eda"
    ],
-   "bytes": 48714,
-   "closure_bytes": 222589
+   "bytes": 49240,
+   "closure_bytes": 235099
   },
   {
    "id": "timeseries",
@@ -258,8 +260,8 @@
     "ts_90_evaluate",
     "ts_99_export"
    ],
-   "bytes": 67106,
-   "closure_bytes": 241099
+   "bytes": 70507,
+   "closure_bytes": 256484
   },
   {
    "id": "ts-rf",
@@ -287,7 +289,7 @@
     "ts_11_random_forest"
    ],
    "bytes": 7613,
-   "closure_bytes": 248712
+   "closure_bytes": 264097
   },
   {
    "id": "ts-svr",
@@ -315,7 +317,7 @@
     "ts_12_svr"
    ],
    "bytes": 6996,
-   "closure_bytes": 248095
+   "closure_bytes": 263480
   },
   {
    "id": "ts-lstm",
@@ -347,7 +349,7 @@
     "ts_20_lstm"
    ],
    "bytes": 12171,
-   "closure_bytes": 255824
+   "closure_bytes": 271209
   },
   {
    "id": "ts-cnn1d",
@@ -379,7 +381,7 @@
     "ts_21_cnn1d"
    ],
    "bytes": 12232,
-   "closure_bytes": 255885
+   "closure_bytes": 271270
   },
   {
    "id": "pixelmap",
@@ -422,8 +424,8 @@
     "px_90_evaluate",
     "px_99_export"
    ],
-   "bytes": 61343,
-   "closure_bytes": 235336
+   "bytes": 61903,
+   "closure_bytes": 247880
   },
   {
    "id": "px-rf",
@@ -451,7 +453,7 @@
     "px_11_random_forest"
    ],
    "bytes": 7167,
-   "closure_bytes": 242503
+   "closure_bytes": 255047
   },
   {
    "id": "px-contextcnn",
@@ -484,7 +486,7 @@
     "px_20_contextcnn"
    ],
    "bytes": 12367,
-   "closure_bytes": 250257
+   "closure_bytes": 262801
   },
   {
    "id": "px-transformer",
@@ -517,7 +519,7 @@
     "px_21_transformer"
    ],
    "bytes": 12387,
-   "closure_bytes": 250277
+   "closure_bytes": 262821
   }
  ]
 }

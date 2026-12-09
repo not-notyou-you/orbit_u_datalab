@@ -143,8 +143,8 @@ def fit_verdict(train: float, val: float, test: float, underfit: float = 0.3, ga
                 is_baseline: bool = False) -> str:
     if is_baseline:
         return "baseline (no trained parameters)"
-    if not np.isfinite(train):
-        return "unknown"
+    if train is None or not np.isfinite(train):
+        return "unknown (no water in the training scenes)"
     if train < underfit and (not np.isfinite(test) or test < underfit):
         return "underfit"
     if train - val > gap and train - test > gap:

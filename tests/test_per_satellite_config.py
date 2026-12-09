@@ -13,6 +13,8 @@ sampai TAHAP FUSION dan PREVIEW, lalu membuka artefaknya:
                     fusion_products, dua baris data_products
     Test Case 3  modis[PROCESSED] saja
                  -> fusi mati, tidak ada HDF5 sama sekali
+    Test Case 4  modis[PROCESSED] + gpm[PROCESSED], FULL_COVERAGE (D37)
+                 -> satu HDF5 per hari di grid MODIS 500 m, tanpa sentinel1/
 
 Ditambah: checksum, lineage, penandaan metadata, tier input yang dibaca
 (BRONZE vs GOLD), dan alur "Pakai Config Sebelumnya" ujung-ke-ujung.
@@ -791,20 +793,266 @@ class TestSingleSourceDisablesFusion:
         assert plan.fusion_eligible("CO_OCCURRENCE") is False
         assert plan.fusion_eligible(None) is False
 
-    def test_fusion_without_sentinel1_raises_rather_than_writing_garbage(
+    def test_fusion_with_one_aux_source_and_no_sentinel1_raises(
         self, db_client, job_factory, stub_rasters
     ):
-        """Fusi di pipeline ini di-anchor ke grid dan tanggal scene S1. Kalau
-        dipanggil untuk dataset tanpa S1, dia harus menolak dengan pesan yang
-        menjelaskan sebabnya — bukan menulis stack tanpa grid referensi."""
-        dataset_id, name, _ = job_factory(
+        """Tanpa S1 fusi butuh MODIS DAN GPM: satu sumber aux tidak punya
+        pasangan, jadi create_fusion_stack menolak dengan alasannya."""
+        dataset_id, name, _ = job_factory({"modis": ["PROCESSED"]})
+        with pytest.raises(RuntimeError, match="needs both MODIS and GPM"):
+            m9.create_fusion_stack(
+                dataset_id, name, S1_DATE, BBOX, scene_id=None, db=db_client,
+                region_id=1,
+            )
+
+
+# ---------------------------------------------------------------------------
+# Fusi tanpa Sentinel-1 (D37): MODIS+GPM, FULL_COVERAGE, grid MODIS 500 m
+# ---------------------------------------------------------------------------
+NO_S1_DAYS = (date(2024, 3, 5), date(2024, 3, 6))
+
+
+class TestFusionWithoutSentinel1:
+    """modis[PROCESSED] + gpm[PROCESSED] + FULL_COVERAGE lewat _run_aux_only:
+    satu HDF5 per hari, group modis/ dan gpm/ saja, di grid MODIS 500 m."""
+
+    @pytest.fixture
+    def ran(self, db_client, job_factory, stub_rasters):
+        dataset_id, name, job_id = job_factory(
             {"modis": ["PROCESSED"], "gpm": ["PROCESSED"]},
             fusion_strategy="FULL_COVERAGE",
+            generate_preview=True,
+            preview_options=["GRAYSCALE", "COLORED"],
+            date_start=NO_S1_DAYS[0], date_end=NO_S1_DAYS[-1],
         )
-        with pytest.raises(RuntimeError, match="SENTINEL1"):
-            m9.create_fusion_stack(
-                dataset_id, name, S1_DATE, BBOX, scene_id=1, db=db_client,
+        m5.run_dataset_job(db_client, job_id)
+        return dataset_id, name, job_id
+
+    def test_one_stack_per_day(self, ran):
+        dataset_id, name, _ = ran
+        files = fusion_files(dataset_id, name)
+        assert sorted(f.name for f in files) == [
+            f"fusion_{d.strftime('%Y%m%d')}_fullcoverage_processed.h5"
+            for d in NO_S1_DAYS
+        ]
+
+    def test_groups_are_modis_and_gpm_only(self, ran):
+        dataset_id, name, _ = ran
+        for path in fusion_files(dataset_id, name):
+            assert h5_groups(path) == {"modis", "gpm"}
+            assert not any(l.startswith("sentinel1/") for l in h5_layers(path))
+
+    def test_root_attrs_declare_sources_and_grid(self, ran):
+        dataset_id, name, _ = ran
+        attrs = h5_attrs(fusion_files(dataset_id, name)[0])
+        assert list(attrs["sources"]) == ["MODIS", "GPM"]
+        assert attrs["grid_family"] == "modis"
+        assert attrs["fusion_strategy"] == "FULL_COVERAGE"
+        assert "s1_offset_days" not in attrs
+        t = [float(v) for v in attrs["transform"]]
+        res = 1.0 / 240.0
+        assert t[0] == pytest.approx(res) and t[4] == pytest.approx(-res)
+        # Origin di kelipatan 1/240 derajat: dua dataset tanpa-S1 selalu sefase.
+        for origin in (t[2], t[5]):
+            assert abs(origin / res - round(origin / res)) < 1e-6
+        west, south, east, north = [float(v) for v in attrs["grid_bbox"]]
+        eps = 1e-9
+        assert west <= BBOX[0] + eps and south <= BBOX[1] + eps
+        assert east >= BBOX[2] - eps and north >= BBOX[3] - eps
+
+    def test_layers_hold_resampled_data(self, ran):
+        dataset_id, name, _ = ran
+        with h5py.File(fusion_files(dataset_id, name)[0], "r") as h:
+            flood = h["modis/FLOOD"][()]
+            rain = h["gpm/rainfall_24h"][()]
+            assert flood.dtype == np.uint8
+            assert (flood != m9.MODIS_NODATA_U8).mean() > 0.9
+            assert np.isfinite(rain).mean() > 0.9
+
+    def test_grid_pinned_as_modis_family(self, db_client, ran):
+        dataset_id, _, _ = ran
+        with db_client.session() as sess:
+            grid = sess.scalar(
+                text("SELECT fusion_grid FROM datasets WHERE dataset_id = :id"),
+                {"id": dataset_id},
             )
+        assert grid["origin"] == "modis" and grid["family"] == "modis"
+        assert fs.grid_family(grid) == "modis"
+
+    def test_job_completed_with_fusion_rows_and_lineage(self, db_client, ran):
+        dataset_id, _, job_id = ran
+        with db_client.session() as sess:
+            status = sess.scalar(
+                text("SELECT status FROM dataset_jobs WHERE job_id = :id"), {"id": job_id}
+            )
+        assert status == "COMPLETED"
+        with db_client.session() as sess:
+            rows = sess.execute(text(
+                "SELECT feature_date, fusion_strategy FROM fusion_products "
+                "WHERE dataset_id = :d ORDER BY feature_date"
+            ), {"d": dataset_id}).all()
+        assert [r[0] for r in rows] == list(NO_S1_DAYS)
+        assert all(r[1] == "FULL_COVERAGE" for r in rows)
+        fused = [p for p in products(db_client, dataset_id, tier="FUSED") if p["is_latest"]]
+        assert len(fused) == len(NO_S1_DAYS)
+        # Induk lineage-nya produk MODIS/GPM, karena tidak ada produk S1.
+        fused_id = product_id_of(db_client, dataset_id, "FUSION_PROCESSED", "FUSED")
+        assert lineage_into(db_client, fused_id)
+
+    def test_preview_uses_modis_as_shared_grid(self, ran):
+        dataset_id, name, _ = ran
+        date_key = NO_S1_DAYS[0].strftime("%Y%m%d")
+        meta = json.loads((
+            fm.get_preview_level_dir(dataset_id, name, date_key, "PROCESSED")
+            / "colored" / fm.dated_filename(date_key, "colored_info.json")
+        ).read_text(encoding="utf-8"))
+        entries = [
+            e for e in _all_preview_entries(meta)
+            if e.get("key") in ("modis_flood", "gpm_rain_24h")
+        ]
+        assert {e["key"] for e in entries} == {"modis_flood", "gpm_rain_24h"}
+        sizes = {(e["width"], e["height"]) for e in entries}
+        assert len(sizes) == 1, sizes
+        assert all(e["aligned_to"] == "modis_flood" for e in entries)
+
+    def test_legacy_hybrid_without_s1_skips_fusion_not_fails(
+        self, db_client, job_factory, stub_rasters
+    ):
+        """Dataset MODIS+GPM lama yang terlanjur menyimpan HYBRID: tidak ada
+        tanggal S1 untuk dirakit, jadi FUSION dilewati dan job tetap selesai."""
+        dataset_id, name, job_id = job_factory(
+            {"modis": ["PROCESSED"], "gpm": ["PROCESSED"]},
+            fusion_strategy="HYBRID",
+        )
+        m5.run_dataset_job(db_client, job_id)
+        assert fusion_files(dataset_id, name) == []
+        with db_client.session() as sess:
+            status = sess.scalar(
+                text("SELECT status FROM dataset_jobs WHERE job_id = :id"), {"id": job_id}
+            )
+        assert status == "COMPLETED"
+
+
+_PROCESSED_TIERS = {"DESPECKLED", "INDICES", "ACCUMULATED", "COG",
+                    "SILVER", "GOLD"}
+
+
+def _forbid_processed_stages(monkeypatch):
+    """Tahap PROCESSED S1 tidak boleh disentuh dataset RAW-only."""
+    def _boom(*a, **kw):
+        pytest.fail("tahap PROCESSED tidak boleh jalan untuk dataset RAW-only")
+    monkeypatch.setattr(m5, "lee_run", _boom)
+    monkeypatch.setattr(m5, "export_scene_to_gold", _boom)
+    monkeypatch.setattr(m5, "compute_band_metrics", _boom)
+    monkeypatch.setattr(m4, "export_scene_to_gold", _boom)
+    monkeypatch.setattr(m9.m4, "export_scene_to_gold", _boom)
+
+
+def _job_status(db_client, job_id) -> str:
+    with db_client.session() as sess:
+        return sess.scalar(
+            text("SELECT status FROM dataset_jobs WHERE job_id = :id"), {"id": job_id}
+        )
+
+
+class TestRawOnlyFusion:
+    """D38: dataset yang semua sumbernya RAW + strategi fusi menghasilkan
+    stack fusi level RAW, tanpa satu pun tahap/tier PROCESSED."""
+
+    def test_modis_gpm_raw_full_coverage_writes_raw_stacks(
+        self, db_client, job_factory, stub_rasters, monkeypatch
+    ):
+        _forbid_processed_stages(monkeypatch)
+        dataset_id, name, job_id = job_factory(
+            {"modis": ["RAW"], "gpm": ["RAW"]},
+            fusion_strategy="FULL_COVERAGE",
+            generate_preview=True, preview_options=["COLORED"],
+            date_start=NO_S1_DAYS[0], date_end=NO_S1_DAYS[-1],
+        )
+        m5.run_dataset_job(db_client, job_id)
+
+        assert _job_status(db_client, job_id) == "COMPLETED"
+        files = fusion_files(dataset_id, name)
+        assert sorted(f.name for f in files) == [
+            f"fusion_{d.strftime('%Y%m%d')}_fullcoverage_raw.h5" for d in NO_S1_DAYS
+        ]
+        for path in files:
+            assert h5_groups(path) == {"modis", "gpm"}
+            assert h5_layers(path) == {"modis/FLOOD", "modis/FLOOD_SOURCE",
+                                       "gpm/rainfall_daily"}
+            assert h5_attrs(path)["processing_level"] == "RAW"
+
+        tiers_written = {p["tier"] for p in products(db_client, dataset_id)
+                         if p["is_latest"]}
+        assert not tiers_written & _PROCESSED_TIERS, tiers_written
+        assert {"ALIGNED", "FUSED"} <= tiers_written
+        # Berkas RAW yang diminta tetap di disk (compute_tiers_to_delete).
+        aligned = [p for p in products(db_client, dataset_id, tier="ALIGNED")
+                   if p["is_latest"]]
+        assert aligned and all(Path(p["file_path"]).exists() for p in aligned)
+        # PREVIEW level RAW dirender di jalur fusi (dari ALIGNED).
+        date_key = NO_S1_DAYS[0].strftime("%Y%m%d")
+        assert any(fm.get_preview_level_dir(dataset_id, name, date_key, "RAW").rglob("*.png"))
+
+    @pytest.mark.parametrize("strategy,slug", [
+        ("CO_OCCURRENCE", "cooccurrence"),
+        ("HYBRID", "hybrid"),
+        ("FULL_COVERAGE", "fullcoverage"),
+    ])
+    def test_s1_raw_only_writes_raw_stack(
+        self, db_client, job_factory, stub_rasters, monkeypatch, strategy, slug
+    ):
+        _forbid_processed_stages(monkeypatch)
+        dataset_id, name, job_id = job_factory(
+            {"sentinel1": ["RAW"], "modis": ["RAW"], "gpm": ["RAW"]},
+            fusion_strategy=strategy,
+        )
+        m5.run_dataset_job(db_client, job_id)
+
+        assert _job_status(db_client, job_id) == "COMPLETED"
+        files = fusion_files(dataset_id, name)
+        assert [f.name for f in files] == [f"fusion_{DATE_KEY}_{slug}_raw.h5"]
+        assert h5_groups(files[0]) == {"sentinel1", "modis", "gpm"}
+        assert h5_attrs(files[0])["processing_level"] == "RAW"
+        tiers_written = {p["tier"] for p in products(db_client, dataset_id)
+                         if p["is_latest"]}
+        assert not tiers_written & _PROCESSED_TIERS, tiers_written
+        aligned = [p for p in products(db_client, dataset_id, tier="ALIGNED",
+                                       source="SENTINEL1") if p["is_latest"]]
+        assert len(aligned) == 2 and all(Path(p["file_path"]).exists() for p in aligned)
+
+    def test_legacy_raw_only_without_fused_tier_still_fuses(
+        self, db_client, job_factory, stub_rasters
+    ):
+        """Dataset RAW-only pra-D38 (required_tiers tanpa FUSED, mis. dataset
+        MODIS+GPM RAW lama) berfusi saat dijalankan ulang."""
+        dataset_id, name, job_id = job_factory(
+            {"modis": ["RAW"], "gpm": ["RAW"]},
+            fusion_strategy="FULL_COVERAGE",
+            required_tiers=["RAW", "ALIGNED"],
+        )
+        m5.run_dataset_job(db_client, job_id)
+        assert [f.name for f in fusion_files(dataset_id, name)] == [
+            f"fusion_{DATE_KEY}_fullcoverage_raw.h5"
+        ]
+
+
+def _all_preview_entries(meta) -> list[dict]:
+    """Semua entri gambar di preview_metadata.json, di mana pun bersarang."""
+    out: list[dict] = []
+
+    def walk(node):
+        if isinstance(node, dict):
+            if "key" in node and "width" in node:
+                out.append(node)
+            for v in node.values():
+                walk(v)
+        elif isinstance(node, list):
+            for v in node:
+                walk(v)
+
+    walk(meta)
+    return out
 
 
 # ---------------------------------------------------------------------------

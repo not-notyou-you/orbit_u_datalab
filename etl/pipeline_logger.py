@@ -390,6 +390,12 @@ class PipelineLogger:
                 },
             )
             raise
+        except BaseException:
+            # Pembatalan job (download_guard.DownloadCancelled) atau Ctrl+C:
+            # bukan kegagalan tahap, jadi tidak dicatat FAILED -- tapi thread
+            # sampler tetap harus dihentikan supaya tidak bocor.
+            sampler.stop()
+            raise
         else:
             duration = round(time.monotonic() - started, 3)
             peak_mb, peak_cpu = sampler.stop()

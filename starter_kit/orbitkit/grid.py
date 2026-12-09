@@ -175,6 +175,17 @@ def reference_grid(series_grid: dict, land_distance: str | None = None):
     return tuple(series_grid["shape"]), tuple(series_grid["transform"]), series_grid["crs"], "data"
 
 
+def analysis_grid(series_grid: dict, land_distance: str | None = None, mode: str = "quick",
+                  target_full: int = 200_000, target_quick: int = 40_000, step: int | None = None):
+    """(AnalysisGrid, origin, auto step) for a series: the one rule ``check`` and the notebooks share."""
+    if not series_grid or not series_grid.get("shape"):
+        return None, None, None
+    ref_shape, ref_t, ref_crs, origin = reference_grid(series_grid, land_distance)
+    auto = auto_step(tuple(ref_shape), mode, target_full, target_quick)
+    grid = AnalysisGrid(tuple(ref_shape), tuple(ref_t), str(ref_crs), int(step or auto))
+    return grid, origin, auto
+
+
 def _overlap(g: dict, lshape, lt) -> float:
     t, (h, w) = g["transform"], g["shape"]
     ax0, ax1 = sorted([t[2], t[2] + t[0] * w])

@@ -78,6 +78,7 @@ def create_dataset(
             # Pembuat dicatat untuk catalog dan kepemilikan (D33). Akun layanan
             # API key tidak punya user_id: datasetnya tanpa pemilik (admin saja).
             created_by=principal.user_id,
+            align_grid_with_dataset_id=req.align_grid_with_dataset_id,
         )
     except (ValueError, RuntimeError) as exc:
         raise HTTPException(400, str(exc))
@@ -282,6 +283,8 @@ def download_dataset(
             fm.get_source_files(dataset_id, info["name"], tier_l, source_l)
             if source_l else fm.get_tier_files(dataset_id, info["name"], tier_l)
         )
+    # D39: cache granule, scratch, _tmp* dan .part bukan hasil dataset.
+    files = fm.deliverable_files(base_dir, files)
 
     if not files:
         raise HTTPException(404, "There are no files to download with this filter")

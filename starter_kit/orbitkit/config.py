@@ -56,6 +56,8 @@ DEFAULTS: dict = {
         "dedup_same_day": True,
         "qc_core_water": True,
         "max_intersection_loss": 0.02,
+        "suspicious_scenes": "warn",
+        "suspicious_water_share": 0.8,
     },
     "landmask": {"buffer_m": 0.0, "fallback": "edge_dark", "edge_dark_freq": 0.8, "edge_min_share": 0.01},
     "case": {"name": "AOI centre", "lon": "auto", "lat": "auto", "radius_km": 5.0, "min_land": 0.3},
@@ -87,6 +89,9 @@ COMMENTS: dict = {
     "label.max_s1_offset_days": "FULL_COVERAGE: accept Sentinel-1 borrowed from up to this many days away as a label.",
     "filter.min_coverage": 'Minimum share of land with valid data for a date to be used. "auto" = 30% of the best.',
     "filter.drop_tracks": 'List of track ids to drop, or "auto" (tracks that never cover the area well).',
+    "filter.suspicious_scenes": ('Scenes whose observed pixels are almost all water (often cloud or shadow '
+                                 'read as flood): "warn" (flag and keep), "drop" (leave out) or "off".'),
+    "filter.suspicious_water_share": "Water share of a scene's valid pixels from which it counts as suspicious.",
     "landmask.buffer_m": "Land = land_distance > buffer_m (negative widens land into estuaries).",
     "landmask.fallback": 'Without land_distance.tif: "edge_dark", "modis_permanent" or "none" (inland areas).',
     "case.lon": 'Case-study point. "auto" = AOI centre; if mostly sea, the most dynamic window is used.',

@@ -69,6 +69,7 @@ POST /api/datasets
   "fusion_strategy": "HYBRID",
   "fusion_output_only": false,
   "s1_match_tolerance_days": 2,
+  "align_grid_with_dataset_id": null,
   "preview_options": ["COLORED", "COMPOSITE"],
   "quality_settings": { "min_cloud_cover": null, "min_quality_score": null, "resolution_m": null, "orbit_direction": null },
   "generate_preview": true
@@ -90,9 +91,10 @@ POST /api/datasets
 
 **Validation**:
 - `sources`: At least 1 key required. Each key must have non-empty `processing` array.
-- `fusion_strategy`: Required if `sources` has >1 key **and** includes `sentinel1`; must be null/omitted if only 1 key, or if `sentinel1` is absent (fusion is anchored on Sentinel-1 — a MODIS+GPM dataset never writes a fusion file, so a strategy there is rejected with 422 `fusion_strategy must be null without sentinel1: ...`; MODIS/GPM are still downloaded and processed per day). Values: `CO_OCCURRENCE`, `FULL_COVERAGE`, `HYBRID`. See DOCS/PIPELINE.md "Strategies: two axes, not one" — the strategy controls **both** which aux dates are downloaded and which dates become an HDF5.
+- `fusion_strategy`: Required if `sources` has >1 key **and** includes `sentinel1`; must be null/omitted if only 1 key. Without `sentinel1` (MODIS+GPM) it is optional: null = no fusion (MODIS/GPM processed per day), `FULL_COVERAGE` = one HDF5 per day with `modis/*` + `gpm/*` on the MODIS 500 m grid (D37); `CO_OCCURRENCE`/`HYBRID` are rejected with 422 `without sentinel1 only fusion_strategy FULL_COVERAGE (or null) is allowed: ...` (they assemble per Sentinel-1 date). Values: `CO_OCCURRENCE`, `FULL_COVERAGE`, `HYBRID`. See DOCS/PIPELINE.md "Strategies: two axes, not one" — the strategy controls **both** which aux dates are downloaded and which dates become an HDF5. The strategy is independent of the source levels (D38): when every source is `RAW` the dataset still fuses, into one RAW-level stack per date (`fusion_{date}_{strategy}_raw.h5`), and the derived `required_tiers` become `["RAW", "ALIGNED", "FUSED"]` (no PROCESSED tier). Before D38 `FUSED` was only added when a source was `PROCESSED`, so an all-RAW dataset with a strategy was accepted but never fused. The 422 for `CO_OCCURRENCE`/`HYBRID` without `sentinel1` applies at every level.
 - `fusion_output_only` (bool, default `false`): keep only the fusion HDF5s; per-satellite artifacts are deleted **after** each date's stack is written. Not a "skip processing" switch — fusion reads those artifacts, so they are still built. Rejected with 400 if no `fusion_strategy` is set (including every dataset without `sentinel1`), since that would leave the dataset empty.
 - `s1_match_tolerance_days` (int 0–14, default `2`): `FULL_COVERAGE` only. How far it may borrow a Sentinel-1 scene from a neighbouring date. `0` means same-day only. Days with no scene in range still produce a file, with the `sentinel1/` group filled with NaN; the gap actually used is recorded in `fusion_products.s1_offset_days` (NULL when there was no scene at all).
+- `align_grid_with_dataset_id` (int ≥ 1, optional): pin this dataset's `fusion_grid` at creation to the pixel lattice of another dataset (same CRS, pixel size and origin phase), extended to cover the new AOI, so the two can be merged (`/api/merge`) without resampling (D36). Needs a fusion dataset (`fusion_strategy` set) → 422 otherwise. The reference must exist, be `COMPLETED`, already have a `fusion_grid` in EPSG:4326, and be of the same grid family (`"s1"` when the new dataset includes `sentinel1`, `"modis"` for MODIS+GPM; D37) → 400 otherwise (`... grids of different resolution or origin cannot be aligned`). Stored grid carries `origin: "aligned_to_dataset:<id>"`, `aligned_with_dataset_id` and the reference's `family`.
 - `preview_options`: Optional. Values: `GRAYSCALE`, `COLORED`, `COMPOSITE`.
 - `date_end >= date_start`.
 
@@ -119,7 +121,7 @@ Body validation (Pydantic, `api/schemas.py` `CreateDatasetRequest`) answers **42
 GET /api/datasets?limit=10&offset=0
 → 200 { "items": [...], "total": 42, "offset": 0, "limit": 10 }
 ```
-**Key is `items`, not `datasets`** (`DatasetManager.list_datasets`'s actual return shape) — a stale doc/consumer that reads `datasets` gets `undefined` silently rather than an error and just renders an empty list (fixed in the merge panel after shipping exactly this bug — commit `ae19569`). Only `dataset_kind=STANDARD` datasets are listed here; the legacy LIVE dataset is reached through `/api/live`, and Live Area datasets (`LIVE_AREA`) through `/api/live/areas`. The per-dataset endpoints below (`/report`, `/storage/*`, `/preview`, …) do work on a Live Area's `dataset_id`. Each item includes: id, name, region, dates, status, source_configs (array), fusion_strategy, `scenes_by_source`/`bytes_by_source` (one aggregate query for the whole page, not per-card), total_size_bytes.
+**Key is `items`, not `datasets`** (`DatasetManager.list_datasets`'s actual return shape) — a stale doc/consumer that reads `datasets` gets `undefined` silently rather than an error and just renders an empty list (fixed in the merge panel after shipping exactly this bug — commit `ae19569`). Only `dataset_kind=STANDARD` datasets are listed here; the legacy LIVE dataset is reached through `/api/live`, and Live Area datasets (`LIVE_AREA`) through `/api/live/areas`. The per-dataset endpoints below (`/report`, `/storage/*`, `/preview`, …) do work on a Live Area's `dataset_id`. Each item includes: id, name, region, dates, status, source_configs (array), fusion_strategy, `scenes_by_source`/`bytes_by_source` (one aggregate query for the whole page, not per-card), total_size_bytes, `has_fusion_grid` (bool: grid already pinned), `grid_aligned_with` (reference `dataset_id` when created with `align_grid_with_dataset_id`, else null) and `fusion_grid_family` (`"s1"`, `"modis"` or null when no grid; D37).
 
 #### Get Dataset Detail
 ```
@@ -166,7 +168,7 @@ GET /api/datasets/{id}/logs?stage=LEE_FILTER&status=FAILED&scene_id=...&limit=20
 GET /api/datasets/{id}/download?tier=cog&source=modis
 → 200 (streaming ZIP)
 ```
-No filters: the whole dataset. `tier` alone: just that tier across all sources. `tier` + `source`: one source at one tier (e.g. only MODIS COG, to avoid pulling tens of GB of RAW). `source` without `tier` is rejected (400). The ZIP is built in `data/_tmp_downloads/` (next to `data/datasets/`, not the system temp dir), deleted if building it fails, deleted by a `BackgroundTask` once the response is sent, and any leftovers there are removed at API startup. Accepts both the D14 tier names and the legacy medallion names (`?tier=gold` and `?tier=cog` are equivalent — see DOCS/DECISIONS.md D14).
+No filters: the whole dataset. `tier` alone: just that tier across all sources. `tier` + `source`: one source at one tier (e.g. only MODIS COG, to avoid pulling tens of GB of RAW). `source` without `tier` is rejected (400). The ZIP is built in `data/_tmp_downloads/` (next to `data/datasets/`, not the system temp dir), deleted if building it fails, deleted by a `BackgroundTask` once the response is sent, and any leftovers there are removed at API startup. Accepts both the D14 tier names and the legacy medallion names (`?tier=gold` and `?tier=cog` are equivalent — see DOCS/DECISIONS.md D14). Internal working files never go into any ZIP variant (D39): `_granule_cache/` (raw MODIS/GPM granules), `_work/`, any `_tmp*` folder and `*.part` files (`folder_manager.is_internal_path`). A `tier=raw` request on a MODIS/GPM-only dataset whose raw tier is only the granule cache therefore returns 404. `datasets.total_size_bytes` (the size shown on the dataset card/list) also excludes these files; `GET /api/storage/*` and the storage breakdown still count the granule cache, because they report disk usage.
 
 #### metadata.json (as written to disk)
 ```
@@ -419,12 +421,12 @@ POST /api/pipeline/trigger?dataset_id=7 → re-run a dataset whose last job is F
 
 ```
 GET /api/merge/candidates
-→ 200 { "candidates": [ { "date", "dataset_ids": [27,28], "dataset_names": [...], "mergeable": bool,
+→ 200 { "candidates": [ { "date", "processing_level", "dataset_ids": [27,28], "dataset_names": [...], "mergeable": bool,
         "blocked_reason": "..."|null, "stack_count", "layers": [...], "output_shape": [h, w],
         "input_bytes", "warnings": [...], "output_name", "already_merged", "output_size_bytes",
         "preview_images": [...] } ], "explanation": "..." }
 ```
-Always 200, including with zero candidates — that's a normal state (no split AOI in this deployment, or nothing has finished fusing yet), not an error. The API itself includes blocked candidates (grid mismatch, etc.) with their `blocked_reason` rather than hiding them — but the web UI currently filters them out client-side before rendering (see "Merge Panel" below); only a consumer calling this endpoint directly sees blocked rows today.
+Always 200, including with zero candidates — that's a normal state (no split AOI in this deployment, or nothing has finished fusing yet), not an error. Grouping (D36): per date and processing level (RAW and PROCESSED stacks are never mixed), stacks are split by matching grid (CRS, pixel size, origin phase — what the pinned `datasets.fusion_grid` fixes), fusion strategy and layer set, one stack per dataset (PROCESSED preferred). Each group with ≥2 datasets is a mergeable candidate. Stacks left without a partner on a date that other datasets also have come back as a **blocked** candidate with `blocked_reason` (grid not aligned, different layers/strategy); they no longer block the groups that do match. For blocked candidates `already_merged` is `false` and `preview_images` is empty — the date's merged file, if any, belongs to the mergeable group.
 
 ```
 POST /api/merge/run   {"date": "20251204", "dataset_ids": [27, 28], "overwrite": false}
@@ -568,7 +570,7 @@ Above the wizard, a **"Reuse Previous Config"** button appears only if a dataset
 
 Unchecking a source collapses its levels; at least one source with at least one level is required.
 
-**Step 3 — Fusion & Preview.** Fusion strategy (only if >1 source): `CO-OCCURRENCE` (only dates where every source has data), `FULL COVERAGE` (every day; MODIS/GPM downloaded daily, much larger download), `HYBRID` (download daily, assemble per Sentinel-1 date). For FULL_COVERAGE only: "Sentinel-1 pairing tolerance" 0–14 days (default 2). "Keep fusion output only" checkbox. Then optional preview options: GRAYSCALE (2–98 percentile stretch), COLORED (per-source colormap), COMPOSITE (false-color RGB, Sentinel-1 only).
+**Step 3 — Fusion & Preview.** Fusion strategy (only if >1 source): `CO-OCCURRENCE` (only dates where every source has data), `FULL COVERAGE` (every day; MODIS/GPM downloaded daily, much larger download), `HYBRID` (download daily, assemble per Sentinel-1 date). Without Sentinel-1 (MODIS+GPM, D37) CO-OCCURRENCE and HYBRID are disabled, a `NO FUSION` option appears (sends `fusion_strategy: null`), one of the two must be picked, and the note `#fusionNeedsS1` explains that FULL COVERAGE writes one MODIS+GPM file per day on the MODIS 500 m grid. For FULL_COVERAGE with Sentinel-1 only: "Sentinel-1 pairing tolerance" 0–14 days (default 2). "Keep fusion output only" checkbox (disabled without a strategy). "Align grid with dataset (optional)": a select of `COMPLETED` datasets with `has_fusion_grid` and the same `fusion_grid_family` as the dataset being created, default "Own grid"; sends `align_grid_with_dataset_id` (disabled, and not sent, when no strategy is picked). The review step shows the chosen reference, and dataset cards show "grid aligned with <name>". Fusion is offered whatever the RAW/PROCESSED choice per source: an all-RAW selection fuses into a RAW-level stack (D38). Then optional preview options: GRAYSCALE (2–98 percentile stretch), COLORED (per-source colormap), COMPOSITE (false-color RGB, Sentinel-1 only).
 
 **Step 4 — Review.** Dataset name (required), description (optional), a summary of everything chosen, **Create Dataset**.
 
@@ -626,7 +628,7 @@ Per source and level (e.g. SENTINEL-1 RAW, SENTINEL-1 PROCESSED, MODIS PROCESSED
 
 #### Merge Datasets panel (above the list)
 
-Backed by `/api/merge/candidates` and `/api/merge/run` (D19). Shown only when at least one date has stacks in more than one dataset. Fetched only from `loadDatasets()` (opening the view, Refresh, finishing a merge), **not** from the 10 s poll — `candidates` opens every FUSION HDF5 on disk.
+Backed by `/api/merge/candidates` and `/api/merge/run` (D19, D36). Shown when the API returns at least one candidate (mergeable or blocked). Fetched only from `loadDatasets()` (opening the view, Refresh, finishing a merge), **not** from the 10 s poll — `candidates` opens every FUSION HDF5 on disk.
 
 ```
 ┌ Merge Datasets ──────────────────────────── 4 dates can be merged  [▾] ┐
@@ -638,7 +640,7 @@ Backed by `/api/merge/candidates` and `/api/merge/run` (D19). Shown only when at
 └─────────────────────────────────────────────────────────────────────────┘
 ```
 
-- `renderMergePanel()` filters candidates to `c.mergeable` — blocked rows (with `blocked_reason`) are visible only to direct API callers.
+- Mergeable rows come first, with their buttons; blocked rows follow, dimmed, with a "Cannot merge" tag, the `blocked_reason` text and no button. The header shows "N date(s) ready to merge · M blocked".
 - **Merge / Re-merge** send exactly the `dataset_ids` shown in that row (`overwrite=true` for Re-merge).
 - A merged row without previews shows **Build Preview** (`POST /api/merge/preview/{date}/rebuild`).
 - **Delete** (after a confirm) removes only `data/merged/` output, never the source stacks.

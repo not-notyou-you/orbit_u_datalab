@@ -28,6 +28,13 @@ Konsekuensi yang perlu disadari: CO_OCCURRENCE sudah menjadi perilaku sistem
 hari ini di kedua sumbu. Yang benar-benar baru di sini adalah sumbu unduh
 harian, yang dipakai bersama oleh FULL_COVERAGE dan HYBRID.
 
+Dataset TANPA Sentinel-1 (MODIS+GPM, D37) hanya sah dengan FULL_COVERAGE:
+`plan_fusion(FULL_COVERAGE, s1_dates=())` memberi satu tanggal fusi per hari
+dengan `anchor()` None di semua hari. CO_OCCURRENCE dan HYBRID merakit per
+tanggal S1, jadi tanpa S1 rencananya kosong; validasi dataset menolaknya
+(422) sebelum sampai ke sini, dan `strategies_without_s1()` adalah daftar
+yang dipakai validator itu dan wizard.
+
 Modul ini sengaja tidak mengimpor apa pun dari modul ETL lain (alasan sama
 dengan etl/processing_plan.py): ia dipanggil orchestrator, module9, dan API,
 jadi harus bebas siklus impor. Ia juga murni — tidak menyentuh disk maupun DB,
@@ -160,6 +167,35 @@ def _normalize_s1_dates(s1_dates) -> tuple[date_type, ...]:
     scene S1 (orbit menaik + menurun), tapi untuk perencanaan temporal yang
     dihitung adalah tanggalnya, bukan jumlah scene-nya."""
     return tuple(sorted({d for d in s1_dates if d is not None}))
+
+
+# Keluarga grid yang dicatat di datasets.fusion_grid["family"]. Opsi wizard
+# "Align grid with dataset" hanya boleh di dalam satu keluarga: grid S1
+# (~10 m) dan grid MODIS (500 m) tidak pernah sefase, dan menyejajarkan
+# dataset tanpa-S1 ke kisi S1 berarti meng-upsample MODIS 50x tanpa manfaat.
+GRID_FAMILY_S1 = "s1"
+GRID_FAMILY_MODIS = "modis"
+
+
+def grid_family(grid: dict | None) -> str | None:
+    """Keluarga kisi sebuah `fusion_grid` ("s1" / "modis"), atau None.
+
+    Grid baru menulis kunci `family`. Grid lama tidak punya: semua grid yang
+    lahir sebelum D37 berasal dari dataset ber-S1 (`s1_raster`,
+    `aoi_constant`, atau `aligned_to_dataset:N` turunan keduanya), jadi
+    tanpa kunci itu keluarganya "s1" kecuali origin-nya sendiri "modis".
+    """
+    if not grid:
+        return None
+    family = grid.get("family")
+    if family in (GRID_FAMILY_S1, GRID_FAMILY_MODIS):
+        return family
+    return GRID_FAMILY_MODIS if grid.get("origin") == GRID_FAMILY_MODIS else GRID_FAMILY_S1
+
+
+def strategies_without_s1() -> tuple[str, ...]:
+    """Strategi yang punya tanggal fusi walau dataset tidak memuat S1."""
+    return (FULL_COVERAGE,)
 
 
 def plan_fusion(

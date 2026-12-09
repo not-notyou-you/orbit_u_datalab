@@ -178,11 +178,12 @@
             <section class="wizard-panel hidden" data-step="3">
               <div id="fusionGroup">
                 <p class="wizard-title">Fusion Strategy</p>
-                <!-- Fusi berjangkar Sentinel-1: tanpa S1 tidak ada stack fusi
-                     yang ditulis, jadi pilihannya dinonaktifkan. -->
+                <!-- Tanpa S1 (D37): hanya FULL_COVERAGE (satu HDF5 MODIS+GPM
+                     per hari di grid MODIS 500 m) atau NO FUSION. -->
                 <p class="fusion-extra-hint hidden" id="fusionNeedsS1">
-                  Fusion needs Sentinel-1. Without it, MODIS and GPM are still
-                  downloaded and processed per day, but no fusion file is made.
+                  Without Sentinel-1 only FULL COVERAGE is available: one MODIS
+                  + GPM fusion file per day on the MODIS 500&nbsp;m grid.
+                  CO-OCCURRENCE and HYBRID need Sentinel-1 dates.
                 </p>
                 <div class="fusion-list" id="fusionList"></div>
 
@@ -211,6 +212,20 @@
                   Per-satellite files are deleted once the HDF5 stack is written.
                   Processing still runs in full &mdash; fusion needs it.
                 </p>
+
+                <!-- Sejajarkan grid: fusion_grid dataset baru dipaku ke kisi
+                     piksel dataset lain (diperluas ke AOI baru) supaya
+                     hasilnya bisa digabung di panel Merge Datasets. -->
+                <div class="field fusion-extra" id="gridAlignGroup">
+                  <label for="fGridAlign">Align grid with dataset (optional)</label>
+                  <select id="fGridAlign">
+                    <option value="">Own grid (default)</option>
+                  </select>
+                  <p class="fusion-extra-hint" id="gridAlignHint">
+                    Uses the pixel grid of a completed dataset, extended to this
+                    location, so both can be merged later without resampling.
+                  </p>
+                </div>
               </div>
               <p class="wizard-title">Preview Options (optional)</p>
               <div class="preview-opts" id="previewOptions"></div>

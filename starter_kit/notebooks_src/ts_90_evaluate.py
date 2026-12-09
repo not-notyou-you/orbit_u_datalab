@@ -53,10 +53,12 @@ table.round(3)
 
 # %% [markdown]
 # **Is any model useful?** R2 below 0 means worse than predicting the mean of the test dates; skill at or
-# below 0 means no better than persistence. The cell below warns when that happens.
+# below 0 means no better than persistence. The cell below warns when that happens, when no trained model beats
+# the monthly climatology, when predictions are almost constant, and when the test dates are much wetter than
+# the training dates.
 
 # %%
-warnings_test = E.quality_warnings(table)
+warnings_test = E.quality_warnings(table, R, T.y_total[T.idx_train])
 E.print_warnings(warnings_test)
 
 # %%
@@ -129,5 +131,5 @@ status.round(3)
 # ## 7. Conclusions
 
 # %%
-for line in E.conclusions(table, dm, val_table):
+for line in E.conclusions(table, dm, val_table, R, T.y_total[T.idx_train]):
     print("-", line)

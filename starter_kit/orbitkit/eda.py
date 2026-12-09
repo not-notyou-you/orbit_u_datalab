@@ -123,10 +123,20 @@ def land_mask(S):
     fig, axes = plt.subplots(1, 2, figsize=(12, 5))
     import matplotlib.colors as mcolors
     import matplotlib.patches as mpatches
-    axes[0].imshow(S.land.land, cmap=mcolors.ListedColormap(["#9ec5f0", "#cfe8c4"]), extent=S.grid.extent())
+    # 0 sea, 1 land analysed, 2 never observed (not sea), 3 excluded for another reason
+    cls = np.where(S.land.land, 1, 3)
+    if S.land.sea is not None:
+        cls = np.where(S.land.sea & ~S.land.land, 0, cls)
+    if S.land.unobserved is not None:
+        cls = np.where(S.land.unobserved & ~S.land.land, 2, cls)
+    colors = ["#9ec5f0", "#cfe8c4", "#d9d9d9", "#f2c6a0"]
+    axes[0].imshow(cls, cmap=mcolors.ListedColormap(colors), vmin=-0.5, vmax=3.5, extent=S.grid.extent(),
+                   interpolation="nearest")
     P.map_axes(axes[0], "Land mask", S.grid.geographic)
-    axes[0].legend(handles=[mpatches.Patch(color="#cfe8c4", label="Land (analysed)"),
-                            mpatches.Patch(color="#9ec5f0", label="Sea / excluded")], loc="lower left")
+    labels = ["Sea", "Land (analysed)", "Never observed (no valid data)", "Excluded"]
+    handles = [mpatches.Patch(color=colors[k], label=f"{labels[k]} {np.mean(cls == k):.1%}")
+               for k in range(4) if (cls == k).any()]
+    axes[0].legend(handles=handles, loc="lower left", fontsize=8)
     if S.land.dist is not None:
         P.show_map(axes[1], S.land.dist, S.grid, "Distance to coastline", "YlOrBr", colorbar="m", fig=fig)
     else:

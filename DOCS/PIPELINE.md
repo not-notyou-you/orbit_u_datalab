@@ -177,6 +177,24 @@ Output grid (both levels): exactly the dataset AOI bbox at ~10 m, **nearest-neig
 ## Fusion Stage
 
 Runs only when `count(configured sources) > 1` and `fusion_strategy` is set.
+The source levels do not matter (D38): a dataset whose sources are all RAW
+fuses its ALIGNED artefacts into one RAW-level stack per date
+(`fusion_{date}_{strategy}_raw.h5`), with S1 (every strategy) or without S1
+(`FULL_COVERAGE` only, D37). `derive_required_tiers` therefore adds `FUSED`
+whenever a strategy is set; before D38 it did so only when a source was
+PROCESSED, and all-RAW datasets silently skipped fusion.
+
+Adding `FUSED` (rank 4) to an all-RAW dataset gives `required_tiers =
+[RAW, ALIGNED, FUSED]`. `compute_skip_stages()` then skips nothing globally,
+but no PROCESSED work runs: S1 still gets `LEE_FILTER`/`QUALITY_ANALYTICS`/
+`GOLD_EXPORT` from `SourcePlan.s1_skip_stages()`, and MODIS/GPM only build
+their `SourcePlan.targets()` (ALIGNED, level RAW). `compute_tiers_to_delete()`
+keeps ranks 0, 1 and 4, so the requested RAW/ALIGNED files stay. PREVIEW does
+run, at level RAW from ALIGNED (still governed by `generate_preview` /
+`preview_options`). Datasets created before D38 keep their stored
+`required_tiers` without `FUSED`; `dataset_manager.required_tiers_for_run()`
+adds it in memory for the run (orchestrator and `etl/refusion.py`) when every
+source is RAW and the dataset is fusion-eligible, without rewriting the column.
 
 ### Which input tier does fusion use?
 
@@ -236,7 +254,7 @@ moved elsewhere loses its folder context.
 ### Fusion Process (all strategies)
 1. Identify eligible dates per strategy (`plan_fusion()` — both axes above)
 2. For each date: locate COG (or ALIGNED for RAW-level) products for each source
-3. Reproject all onto S1 reference grid (or largest-extent source if no S1)
+3. Reproject all onto the dataset's pinned grid: the S1 grid, or — without S1 (D37) — the MODIS 500 m grid (`MODIS_GRID_RES_DEG` = 1/240°, origin snapped to that lattice)
    - Nearest-neighbor: categorical data (MODIS FLOOD) and GPM rainfall (0.1° cells kept as blocks)
    - Bilinear: MODIS NDVI/NDWI
 4. Write HDF5 — only include groups for configured sources:
@@ -253,7 +271,7 @@ moved elsewhere loses its folder context.
 
 ## Preview Stage (Optional)
 
-Runs only if `preview_options` is non-empty. Renders from the highest available tier (COG if PROCESSED, ALIGNED if RAW-only).
+Runs only if `preview_options` is non-empty. Renders from the highest available tier (COG if PROCESSED, ALIGNED if RAW-only). An all-RAW dataset only reaches PREVIEW when it fuses (D38): without fusion its highest tier is ALIGNED (rank 1) and PREVIEW (rank 3) is skipped, as before.
 
 | Option | Output |
 |---|---|
@@ -279,7 +297,7 @@ The pipeline worker therefore collects finished scenes per date and finalizes a 
 
 ## Fusion Grid
 
-Every stack in a dataset is assembled on ONE grid: the AOI box at the resolution of the dataset's own Sentinel-1 rasters (`_dataset_fusion_grid`). Previously each S1 day used its own scene footprint, so a single month produced five different shapes (22_try6: 8789x1488, 6067x8752, 8790x1483, 6068x8752, 8790x1492), none of them pixel-aligned with the others — the time series could not be stacked into one array, which is the point of the FUSION tier. Some covered only 17% of the AOI while their `aoi_bbox` attribute promised the full AOI.
+Every stack in a dataset is assembled on ONE grid: the AOI box at the resolution of the dataset's own Sentinel-1 rasters (`_dataset_fusion_grid`), or for a dataset without S1 the MODIS 500 m lattice (`_modis_grid`, family `"modis"`, D37). Previously each S1 day used its own scene footprint, so a single month produced five different shapes (22_try6: 8789x1488, 6067x8752, 8790x1483, 6068x8752, 8790x1492), none of them pixel-aligned with the others — the time series could not be stacked into one array, which is the point of the FUSION tier. Some covered only 17% of the AOI while their `aoi_bbox` attribute promised the full AOI.
 
 Days whose scene only clips the AOI now write a full-AOI raster that is mostly NaN. That is cheap on disk (gzip collapses NaN blocks) and bounded in memory: layers are written one at a time as they are computed (`_FusionH5Layers`) instead of being accumulated in a dict.
 
@@ -310,6 +328,7 @@ Dataset jobs (Create Dataset / Dataset Catalog) no longer each get their own thr
 - **Global per-provider connection slots.** `CDSE`, `LAADS`, `GESDISC` each have one `PrioritySemaphore` (`CDSE_MAX_CONNECTIONS=3`, `LAADS_MAX_CONNECTIONS=4`, `GESDISC_MAX_CONNECTIONS=4`) shared by every job and every Live cycle in the process. Slots are handed out by priority: Live Monitoring runs inside `dg.low_priority()`, so a waiting Dataset Catalog download always gets the next free slot first. Live jobs also use a single S1 download worker instead of `S1_PARALLEL_DOWNLOADS`.
 - **StallGuard** (`DOWNLOAD_MIN_KBPS=75`, `DOWNLOAD_STALL_WINDOW_S=90`) aborts an attempt whose average rate stays below the floor, so the retry/Range-resume path takes over instead of a trickling connection holding a run for hours. Request timeout is `(30, 75)` s.
 - **Throttling** — 429/503 honour `Retry-After`, capped at `DOWNLOAD_MAX_RETRY_AFTER_S=300`; other failures back off with jitter. Every retry sleep is interruptible by cancel/pause.
+- **Cancel inside granule downloads** (D36) — the orchestrator installs the job's cancel event per thread (`dg.set_cancel_event`: job thread for the aux pre-pass / aux-only days, pipeline worker, S1 download pool). M7/M8 `_download_with_retry` call `dg.raise_if_cancelled()` before every attempt and on every chunk, and retry sleeps fall back to the thread's event. `DownloadCancelled` is a `BaseException`, so the per-tile/band/source `except Exception` layers in M7/M8/M9 do not swallow it; the `.part` file is deleted and it is caught only by the orchestrator (`_ingest_aux_days` stops at that day without marking it done, `_pipeline_worker` drains the download queue to its sentinel and still sends the cleanup sentinel, `_download_one` returns "stop"). `plog.stage` stops its sampler thread on it without logging FAILED. Before, cancel was only read between days — up to ~10 min for one MODIS day.
 - **Circuit breaker** — `DOWNLOAD_BREAKER_THRESHOLD=2` connection failures to a provider within `DOWNLOAD_BREAKER_WINDOW_S=30` pause new requests to it for `DOWNLOAD_BREAKER_COOLDOWN_S=90`.
 - **Shared CDSE token** — one cached OAuth token per process, refreshed shortly before expiry or once when a request gets 401 (the other threads then reuse the fresh token instead of all logging in). Login and catalogue queries are retried on 429/5xx; rejected credentials fail at once.
 - **NASA auth** — a 401/403 from LAADS or GES DISC raises `NasaAuthError` immediately ("NASA_EARTHDATA_TOKEN is invalid or expired"); it is recorded so the UI can show an alert on the dataset card / Live area instead of a silent NaN layer.
@@ -422,6 +441,8 @@ Nothing downstream loses alignment: both consumers reproject to their own target
 
 Both are optional and non-fatal — a reference-layer failure never fails a job — and are exposed by `GET /api/datasets/{id}/masks`.
 
+**Every completed dataset gets `masks/`, fused or not (D39).** The layers need a pinned `fusion_grid`, and only fusion used to pin it, so RAW-only / no-fusion datasets (e.g. dataset 7, MODIS+GPM) never got `masks/`. At the end of every job (`_run_aux_only` after at least one aux day succeeded, and the S1 path after scene processing) the orchestrator calls `_ensure_reference_layers(jc, pin_grid=True)`: if no grid is pinned yet, `_pin_reference_grid` pins the same grid fusion would choose (no S1: MODIS 500 m grid; with S1: AOI grid at the dataset's S1 raster resolution, skipped if no S1 raster exists yet). Still idempotent and non-fatal.
+
 **`land_distance` only sees the AOI.** Land polygons are clipped to the AOI bbox and the distance transform runs on the dataset grid alone, so the "coast" is wherever a non-land pixel exists *inside* the AOI. For an inland AOI (e.g. Depok) the value is the distance to the nearest non-land pixel within the AOI, not to the real coastline outside it; an AOI with no non-land pixel at all has no coastline to measure against, and its values should not be read as a distance to the sea. Use it as a sea mask for coastal AOIs, not as a true distance-to-coast for inland ones.
 
 **No land polygon, no layer.** If `fetch_land_geometries` returns nothing for the AOI, `_ensure_land` does **not** write `land_distance.tif` (it used to write the whole AOI as 100% sea, silently). It returns `"skipped: ..."` and logs a warning; `land_table_has_rows` tells the two causes apart: an empty/missing `reference_land_polygons` table ("load it with `ogr2ogr -f PGDUMP`, see migration 023"), or a filled table with no polygon touching the AOI (open sea, or outside the `-spat` extent that was loaded). The second case is skipped too rather than written as sea, because the table's real coverage cannot be read back reliably (`ogr2ogr -spat` keeps whole polygons, so `ST_Extent` overstates it) — a missing layer is visible, a wrong one is not.
@@ -456,7 +477,11 @@ Splitting a large AOI into several bbox strips (D16 in DOCS/DECISIONS.md — a s
 **Deliberate limits:**
 - Only FUSION-tier HDF5 stacks are merged; per-satellite intermediates are not (much larger, not a deliverable).
 - The layer set must match exactly across inputs — a layer missing from one strip fails the merge rather than being filled with NaN, since a layer silently missing over half the map is a trap for consumers, not a graceful degradation.
-- Only same-date stacks are merged together.
+- Only same-date stacks are merged together, and only stacks of the same processing level (RAW never with PROCESSED); per dataset one stack per date (PROCESSED preferred). The merged file's `processing_level` attribute is the level of its inputs, so two all-RAW datasets (D38) merge into a file tagged `RAW`; before D38 it was always written as `PROCESSED`.
+
+**Grid family** (D37): stacks carry `grid_family` (`"s1"`, or `"modis"` for MODIS+GPM stacks; missing = `"s1"`). Stacks of different families are never grouped, and `check_mergeable` blocks them with "Stacks with and without Sentinel-1 cannot be merged" before the grid check. Two MODIS+GPM stacks on the 1/240° lattice merge like S1 strips (FLOOD stays uint8 with 255 as nodata); the merged file keeps `grid_family`.
+
+**Candidate grouping** (D36): per (date, level), stacks are bucketed by grid signature (CRS, pixel size, origin phase — fixed by each dataset's pinned `fusion_grid`), fusion strategy and layer set. Buckets with ≥2 datasets are mergeable candidates; leftover stacks on a date shared with other datasets become a blocked candidate whose `blocked_reason` comes from `check_mergeable`. A non-matching dataset (e.g. a full-AOI dataset on the same grid but another strategy) therefore no longer blocks the strips that do match. To get matching grids without editing the database, create the strip with the wizard's "Align grid with dataset" option: `aligned_fusion_grid()` (module9) copies the reference lattice and extends it, in whole pixels, to cover the new AOI.
 
 **Two-step, LOOK then ALLOW**: `GET /api/merge/candidates` never writes anything — it reports which dates have stacks in more than one dataset, whether their grids actually line up, and why not when they don't. `POST /api/merge/run` never guesses which datasets to merge; the caller must name `dataset_ids` explicitly, because the candidate list can change between when the UI showed it and when the user clicks the button. Source datasets are never modified or deleted by a merge. Output lands in `data/merged/merged_{date}.h5`, a sibling of `data/datasets/`, not inside it — anything under `data/datasets/` is read by the storage scanner as a dataset folder.
 
@@ -513,7 +538,9 @@ level to contribute. Twice the disk, no extra information.
 
 ### 2. Fusion is anchored to Sentinel-1, on purpose
 
-`create_fusion_stack()` raises if `SENTINEL1` is not configured.
+`create_fusion_stack()` raises without `SENTINEL1` unless the dataset has both
+MODIS and GPM (and a `region_id`); that MODIS+GPM path is described at the end
+of this section (D37).
 
 The S1 scene provides two things nothing else in the pipeline provides:
 
@@ -526,18 +553,34 @@ The S1 scene provides two things nothing else in the pipeline provides:
    acquisitions. MODIS and GPM are daily and would otherwise fuse every day in
    the range.
 
-"Fusion Stage" above mentions "or largest-extent source if no S1" as a design intent.
-That path is **not implemented**. Implementing it means more than picking a grid:
-you also need a date driver for a pipeline that currently has no scene loop for
-non-S1 sources. Do not add a half version that silently produces stacks on an
-arbitrary grid.
+**Fusion without Sentinel-1 (D37).** A MODIS+GPM dataset may fuse, but only
+with `FULL_COVERAGE`: without S1 there is no date anchor, so the date driver is
+simply every day of the range (`plan_fusion(FULL_COVERAGE, s1_dates=())`).
+`_run_aux_only` first ingests aux for all days, then per day renders PREVIEW and
+calls `create_fusion_stack(..., scene_id=None)`; the job is FAILED if fusion was
+requested and not one stack was written. The grid is not "the largest-extent
+source" but a fixed lattice: MODIS 500 m (`MODIS_GRID_RES_DEG` = 1/240°, the
+MODIS sinusoidal 500 m cell at the equator and exactly 2×2 MCDWD 250 m cells),
+box over the AOI with the origin snapped to multiples of 1/240°, pinned in
+`datasets.fusion_grid` with `origin = family = "modis"`. FLOOD/FLOOD_SOURCE go
+down with nearest, NDVI/NDWI bilinear, GPM 0.1° up with nearest — the same
+per-layer resampling used on the S1 grid. The HDF5 has only `modis/*` and
+`gpm/*` (no `sentinel1/` group, not even NaN), root `sources = [MODIS, GPM]` and
+`grid_family = "modis"`; no `s1_offset_days`/`acquisition_datetime_utc`. The
+`data_products` row hangs on a per-date FUSION placeholder scene (as for S1-less
+FULL_COVERAGE days) and its lineage parents are the MODIS/GPM products read.
+Old MODIS+GPM datasets that stored `CO_OCCURRENCE`/`HYBRID` skip FUSION with a
+warning and still complete. An all-RAW MODIS+GPM dataset with
+`FULL_COVERAGE` fuses too (D38): one `fusion_{date}_fullcoverage_raw.h5` per day
+with `modis/FLOOD`, `modis/FLOOD_SOURCE` and `gpm/rainfall_daily`.
 
-Validation follows this: `fusion_strategy` is required only when `sources` has
-more than one key **and** includes `sentinel1`. Without S1 it must be null
-(422 otherwise) — a MODIS+GPM dataset used to be accepted with a strategy and
-then finish without a single fusion file. MODIS/GPM are still downloaded and
-processed per day (`_run_aux_only`); the wizard disables the fusion choices with
-a short note when Sentinel-1 is not selected.
+Validation: `fusion_strategy` is required when `sources` has more than one key
+and includes `sentinel1`. Without S1 it may be null (no fusion) or
+`FULL_COVERAGE`; `CO_OCCURRENCE`/`HYBRID` are rejected with 422 (`without
+sentinel1 only fusion_strategy FULL_COVERAGE (or null) is allowed: ...`).
+`align_grid_with_dataset_id` only works within one grid family: an S1 dataset
+cannot align to a MODIS grid or vice versa (400). This supersedes the D35 rule
+that rejected any strategy without S1.
 
 ### 3. Traps already paid for
 
