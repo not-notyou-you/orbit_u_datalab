@@ -113,6 +113,44 @@ def installed(manifest: dict, cid: str, root: Path = KIT_ROOT) -> bool:
     return all((root / f).exists() for f in manifest["components"][cid]["files"])
 
 
+# Typical spacing of label-ready observations when a series has fewer than two
+# of them to measure it from: the Sentinel-1 repeat cycle of one satellite.
+DEFAULT_LABEL_GAP_DAYS = {"s1_vv": 12.0, "s1_vh": 12.0}
+
+
+def label_gap_days(s, source: str) -> tuple[float, str]:
+    """Days between label-ready observations of ``source`` and how that was found.
+
+    Measured as the median gap between label-ready dates when there are at
+    least two. Otherwise Sentinel-1 uses its 12-day repeat cycle and MODIS the
+    density of clear observations in the downloaded range (days downloaded per
+    label-ready observation): cloudy days do not count as observations.
+    """
+    gap = (getattr(s, "label_gap_days", None) or {}).get(source)
+    if gap:
+        return max(float(gap), 1.0), "measured"
+    if source in DEFAULT_LABEL_GAP_DAYS:
+        return DEFAULT_LABEL_GAP_DAYS[source], "repeat cycle"
+    n = max(int(s.n_obs.get(source, 0)), 1)
+    return max((int(s.span_days) + 1) / n, 1.0), "density"
+
+
+def longer_range_hint(s, source: str, missing: int) -> str:
+    gap, how = label_gap_days(s, source)
+    days = max(int(round(missing * gap)), 1)
+    name = LABEL_NAMES[source]
+    if how == "measured":
+        every = "about one per day" if gap < 1.5 else f"about one every {gap:.0f} days"
+        basis = f"label-ready {name} observations in this series come {every} (median gap)"
+    elif how == "repeat cycle":
+        basis = f"assuming one label-ready {name} observation every ~{gap:.0f} days (Sentinel-1 repeat cycle)"
+    else:
+        basis = (f"this series has {s.n_obs.get(source, 0)} label-ready {name} observation(s) in "
+                 f"{int(s.span_days) + 1} days, about one every {gap:.0f} days")
+    return (f"Download a longer date range in DataLab: roughly {days} more days for {missing} more "
+            f"observation(s); {basis}.")
+
+
 def evaluate(manifest: dict, cid: str, profile, grid_hw: tuple[int, int] | None = None,
              label_source: str | None = None) -> Verdict:
     need = effective_needs(manifest, cid)
@@ -135,7 +173,12 @@ def evaluate(manifest: dict, cid: str, profile, grid_hw: tuple[int, int] | None 
     if s is None:
         return v
 
-    sources = [label_source] if label_source and label_source != "auto" else s.label_sources
+    if label_source and label_source != "auto":
+        sources = [label_source]
+    else:  # the same automatic choice the notebooks make (labels.choose_source_why)
+        from .labels import choose_source
+        auto = choose_source("auto", s.label_sources, s.n_obs)
+        sources = [auto] if auto else []
     if "label_any" in need:
         usable = [x for x in sources if x in need["label_any"] and x in s.label_sources]
         if not usable:
@@ -154,10 +197,14 @@ def evaluate(manifest: dict, cid: str, profile, grid_hw: tuple[int, int] | None 
             v.reasons.append(
                 f"Needs at least {need['min_obs']} label-ready observations; series {s.id} has {have} "
                 f"({LABEL_NAMES[best]}, {s.first_date} to {s.last_date}).")
-            gap = s.median_gap_days or 12
-            days = int((need["min_obs"] - have) * gap)
-            v.hints.append(f"Download a longer date range in DataLab (roughly {days} more days at the "
-                           f"current revisit of ~{gap:.0f} days).")
+            v.hints.append(longer_range_hint(s, best, need["min_obs"] - have))
+            alt = [x for x in s.label_sources
+                   if x != best and x in need.get("label_any", s.label_sources)
+                   and s.n_obs.get(x, 0) >= need["min_obs"]]
+            if alt:
+                x = max(alt, key=lambda a: s.n_obs.get(a, 0))
+                v.hints.append(f'Or use {LABEL_NAMES[x]} labels, which have {s.n_obs[x]} label-ready observations: '
+                               f'set [label] source = "{x}" in orbitkit.toml.')
     if "min_grid_px" in need:
         hw = grid_hw
         if hw is None and s.grid.get("shape"):

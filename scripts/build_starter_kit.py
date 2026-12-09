@@ -30,9 +30,13 @@ import io
 import json
 import re
 import sys
-import tomllib
 import zipfile
 from pathlib import Path
+
+try:  # Python 3.11+
+    import tomllib
+except ModuleNotFoundError:  # Python 3.10 (venv proyek): tomli dari requirements.txt
+    import tomli as tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 KIT = ROOT / "starter_kit"

@@ -416,7 +416,15 @@ def _validate_fusion_output_only(value, fusion_strategy: "str | None") -> bool:
     return enabled
 
 
-def _validate_fusion_strategy(value, source_count: int) -> "str | None":
+FUSION_NEEDS_S1_MSG = (
+    "fusion_strategy must be null without sentinel1: fusion needs Sentinel-1 "
+    "as its anchor; MODIS/GPM are still downloaded and processed per day"
+)
+
+
+def _validate_fusion_strategy(
+    value, source_count: int, has_sentinel1: bool = True
+) -> "str | None":
     """Validasi fusion_strategy terhadap jumlah sumber yang dikonfigurasi.
 
     Aturannya (DOCS/INTERFACE.md, bagian Validation) tidak bisa jadi CHECK
@@ -424,17 +432,26 @@ def _validate_fusion_strategy(value, source_count: int) -> "str | None":
     membaca tabel lain. Jadi di sinilah aturan itu ditegakkan.
 
     Returns:
-        Strategi dalam huruf besar, atau None untuk dataset satu sumber.
+        Strategi dalam huruf besar, atau None untuk dataset satu sumber
+        atau tanpa sentinel1.
 
     Raises:
-        ValueError: strategi tidak dikenal, hilang padahal sumbernya >1, atau
+        ValueError: strategi tidak dikenal, hilang padahal sumbernya >1 dan
+            ada sentinel1, terisi padahal tanpa sentinel1, atau
             terisi padahal sumbernya cuma 1.
     """
     strategy = None if value is None else str(value).strip().upper()
     if strategy == "":
         strategy = None
 
-    if source_count > 1:
+    if source_count > 1 and not has_sentinel1:
+        # Fusi berjangkar S1 (etl/module5_orchestrator.py, _run_aux_only):
+        # tanpa S1 tidak ada satu pun stack fusi yang ditulis. Menerima
+        # strategi di sini membuat dataset MODIS+GPM tampak "berfusi" lalu
+        # selesai tanpa satu file fusion, jadi ditolak dengan alasannya.
+        if strategy is not None:
+            raise ValueError(FUSION_NEEDS_S1_MSG)
+    elif source_count > 1:
         if strategy is None:
             raise ValueError("fusion_strategy required when multiple sources configured")
     elif strategy is not None:
@@ -1492,7 +1509,8 @@ class DatabaseClient:
             raise ValueError(f"unknown dataset column(s): {sorted(unknown)}")
 
         fusion_strategy = _validate_fusion_strategy(
-            payload.get("fusion_strategy"), source_count=len(configs)
+            payload.get("fusion_strategy"), source_count=len(configs),
+            has_sentinel1="SENTINEL1" in configs,
         )
         # null(), bukan None: kolomnya punya server_default 'FULL_COVERAGE',
         # dan SQLAlchemy tidak bisa membedakan "diisi None" dari "tidak diisi"

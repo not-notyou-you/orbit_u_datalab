@@ -178,6 +178,12 @@
             <section class="wizard-panel hidden" data-step="3">
               <div id="fusionGroup">
                 <p class="wizard-title">Fusion Strategy</p>
+                <!-- Fusi berjangkar Sentinel-1: tanpa S1 tidak ada stack fusi
+                     yang ditulis, jadi pilihannya dinonaktifkan. -->
+                <p class="fusion-extra-hint hidden" id="fusionNeedsS1">
+                  Fusion needs Sentinel-1. Without it, MODIS and GPM are still
+                  downloaded and processed per day, but no fusion file is made.
+                </p>
                 <div class="fusion-list" id="fusionList"></div>
 
                 <!-- Hanya relevan untuk FULL_COVERAGE: strategi itu merakit

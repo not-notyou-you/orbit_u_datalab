@@ -51,6 +51,14 @@ S.save_table(table, "ts_metrics_test")
 S.save_table(val_table, "ts_metrics_val")
 table.round(3)
 
+# %% [markdown]
+# **Is any model useful?** R2 below 0 means worse than predicting the mean of the test dates; skill at or
+# below 0 means no better than persistence. The cell below warns when that happens.
+
+# %%
+warnings_test = E.quality_warnings(table)
+E.print_warnings(warnings_test)
+
 # %%
 E.plot_metrics(table)
 

@@ -132,6 +132,41 @@ class TestCreateDatasetWithSources:
         assert resp.status_code == 422, resp.text
         assert "must be null when only 1 source" in resp.text
 
+    def test_modis_gpm_without_fusion_strategy_accepted(self, api_client, sample_region):
+        """Fusi berjangkar S1: tanpa sentinel1 strategi tidak diwajibkan."""
+        resp = api_client.post("/api/datasets", json=_payload(
+            sample_region,
+            sources={"modis": {"processing": ["PROCESSED"]},
+                     "gpm": {"processing": ["PROCESSED"]}},
+            fusion_strategy=None,
+        ))
+        assert resp.status_code == 201, resp.text
+        detail = api_client.get(f"/api/datasets/{resp.json()['dataset_id']}").json()
+        assert detail["fusion_strategy"] is None
+        assert "FUSION" not in detail["required_tiers"]
+
+    def test_modis_gpm_with_fusion_strategy_rejected(self, api_client, sample_region):
+        """Dulu diterima lalu selesai tanpa satu pun file fusion."""
+        resp = api_client.post("/api/datasets", json=_payload(
+            sample_region,
+            sources={"modis": {"processing": ["PROCESSED"]},
+                     "gpm": {"processing": ["PROCESSED"]}},
+            fusion_strategy="FULL_COVERAGE",
+        ))
+        assert resp.status_code == 422, resp.text
+        assert "fusion needs Sentinel-1" in resp.text
+        assert "MODIS/GPM are still downloaded" in resp.text
+
+    def test_fusion_output_only_without_strategy_still_rejected(self, api_client, sample_region):
+        resp = api_client.post("/api/datasets", json=_payload(
+            sample_region,
+            sources={"modis": {"processing": ["PROCESSED"]},
+                     "gpm": {"processing": ["PROCESSED"]}},
+            fusion_strategy=None, fusion_output_only=True,
+        ))
+        assert resp.status_code in (400, 422), resp.text
+        assert "fusion_output_only needs fusion_strategy" in resp.text
+
     def test_empty_sources_rejected(self, api_client, sample_region):
         resp = api_client.post("/api/datasets", json=_payload(
             sample_region, sources={}, fusion_strategy=None,

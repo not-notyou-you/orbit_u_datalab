@@ -12,7 +12,7 @@ searches the whole folder tree:
 
     modis_{YYYYMMDD}_{flood|ndvi|ndwi}.tif                       GOLD (COG) files
     gpm_rain_{24h|72h|7d}_{YYYYMMDD}.tif
-    S1?_IW_..._{VV|VH}[_lee].tif
+    S1?_IW_..._{VV|VH}[_lee|_crop].tif                          (_crop: level RAW)
 
 ZIP files found in the folder are extracted once into ``.orbitkit_unzipped/``
 next to them (re-extracted only if the ZIP changes), so the kit can be pointed
@@ -39,7 +39,7 @@ STRATEGY_BY_SUFFIX = {"hybrid": "HYBRID", "cooccurrence": "CO_OCCURRENCE", "full
 MODIS_TIF_RE = re.compile(r"^(?:\d{8}_)?modis_(?P<date>\d{8})_(?P<band>flood|ndvi|ndwi)\.tif$", re.IGNORECASE)
 GPM_TIF_RE = re.compile(r"^(?:\d{8}_)?gpm_rain_(?P<win>24h|72h|7d)_(?P<date>\d{8})\.tif$", re.IGNORECASE)
 S1_TIF_RE = re.compile(
-    r"^(?P<sat>S1[ABCD])_IW_\w*?_(?P<date>\d{8})T(?P<time>\d{6})\w*?_(?P<band>VV|VH)(?:_lee)?\.tif$",
+    r"^(?P<sat>S1[ABCD])_IW_\w*?_(?P<date>\d{8})T(?P<time>\d{6})\w*?_(?P<band>VV|VH)(?:_lee|_crop)?\.tif$",
     re.IGNORECASE,
 )
 S1_PRODUCT_RE = re.compile(r"(?P<sat>S1[ABCD])_IW_[A-Z0-9]+_[A-Z0-9]+_(?P<start>\d{8}T\d{6})_\d{8}T\d{6}_(?P<abs>\d{6})_")
@@ -49,6 +49,21 @@ REFERENCE_NAMES = {"land_distance.tif": "land_distance", "water_occurrence.tif":
 # Folders that never hold analysis files: skipping them keeps a scan of a
 # full-dataset download fast (raw/ can hold tens of GB of SAFE archives).
 _SKIP_DIRS = {"raw", "silver", "_work", "_granule_cache", "preview", "__pycache__", ".ipynb_checkpoints"}
+# Since layout D15 a dataset keeps its analysis rasters per level in
+# {source}/RAW/ and {source}/PROCESSED/ (e.g. modis/RAW/modis_..._flood.tif).
+# A "raw" folder directly under one of these source folders is such a level
+# folder and is read; any other "raw" folder (the older {date}/raw/ tier with
+# SAFE archives) is still skipped, and so are _granule_cache/ (.hdf/.nc4
+# granules) and _work/.
+_SOURCE_DIRS = {"sentinel-1", "sentinel1", "modis", "gpm-imerg", "gpm"}
+
+
+def _skip_dir(name: str, parent: str | None) -> bool:
+    """Whether folder ``name`` (inside folder ``parent``) is left out of a scan."""
+    low = name.lower()
+    if low == "raw" and parent is not None and parent.lower() in _SOURCE_DIRS:
+        return False
+    return low in _SKIP_DIRS
 
 
 @dataclass
@@ -94,8 +109,8 @@ def _parse_date(s: str) -> date:
 def _wanted_member(name: str) -> bool:
     """Members of a DataLab download the kit reads; everything else stays zipped."""
     base = name.replace("\\", "/").rsplit("/", 1)[-1]
-    parts = {p.lower() for p in name.replace("\\", "/").split("/")[:-1]}
-    if parts & _SKIP_DIRS:
+    dirs = name.replace("\\", "/").split("/")[:-1]
+    if any(_skip_dir(d, dirs[i - 1] if i else None) for i, d in enumerate(dirs)):
         return False
     return bool(FUSION_RE.match(base) or base.lower() in REFERENCE_NAMES or MODIS_TIF_RE.match(base)
                 or GPM_TIF_RE.match(base) or S1_TIF_RE.match(base))
@@ -126,7 +141,7 @@ def extract_zips(root: Path) -> tuple[list[Path], list[str]]:
     """Extract the DataLab files of each download ZIP into .orbitkit_unzipped/<name>/ once.
 
     A ZIP is only opened if it is not a Sentinel-1 SAFE archive and not inside
-    raw/ or another skipped folder; from it, only fusion HDF5, GOLD COGs and
+    a {date}/raw/ tier or another skipped folder; from it, only fusion HDF5, GOLD COGs and
     reference rasters are extracted.
     """
     zips, errors = [], []
@@ -168,7 +183,7 @@ def _walk(root: Path):
             continue
         for e in entries:
             if e.is_dir():
-                if e.name.lower() not in _SKIP_DIRS:
+                if not _skip_dir(e.name, d.name):
                     stack.append(e)
             elif e.is_file():
                 yield e

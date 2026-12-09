@@ -751,3 +751,25 @@ Aturan per path ada di `required_level()` (dependency global `access_guard`); ke
 - `.gitignore` mengecualikan `web/starter-kit/**` (hasil build di-commit seperti `web/models/`) dan `starter_kit/notebooks/*.ipynb`; `orbitkit.toml`, `cache/`, `results/` di dalam kit diabaikan. `.dockerignore` mengecualikan `web/starter-kit/*.zip` dari aturan `*.zip` supaya ZIP penuh ikut ke image.
 - Teks kit dan halaman berbahasa Inggris saja; toggle ID di halaman hanya menerjemahkan navbar dan footer.
 - Tes kit sendiri (`starter_kit/tests/`, butuh numpy, h5py, torch, dll.) dijalankan dari folder kit dengan venv terpisah, bukan venv DataLab: `cd starter_kit && python -m pytest tests` (set `ORBITKIT_E2E=1` untuk juga mengeksekusi semua notebook).
+
+---
+
+## D35: Tiga Kegagalan Diam: Mask Daratan Kosong, ZIP Sementara di C:, Fusi Tanpa Sentinel-1
+
+**Modul**: [etl/land_mask.py](../etl/land_mask.py), [etl/reference_layers.py](../etl/reference_layers.py), [api/routes/datasets.py](../api/routes/datasets.py), [etl/folder_manager.py](../etl/folder_manager.py), [api/main.py](../api/main.py), [etl/database_client.py](../etl/database_client.py), [api/schemas.py](../api/schemas.py), [web/app.js](../web/app.js) + [web/app.html](../web/app.html).
+
+**Decision**:
+- **Mask daratan**: bila tidak ada poligon `reference_land_polygons` yang memotong AOI, `land_distance.tif` tidak ditulis; `_ensure_land` mengembalikan `"skipped: ..."` dan mencatat `logger.warning`. `land_table_has_rows` membedakan tabel kosong/belum ada (pesan menyebut `ogr2ogr -f PGDUMP`, migrasi 023) dari tabel berisi tapi AOI tidak memotong daratan. Kasus kedua juga dilewati, tidak ditulis sebagai laut.
+- **ZIP unduhan**: dibangun di `data/_tmp_downloads/` (sejajar `data/datasets/`), bukan di temp sistem. Berkas dihapus bila pembuatan ZIP gagal, dihapus `BackgroundTask` setelah respons terkirim, dan sisa `dl_*.zip` dibersihkan saat startup API.
+- **Fusi tanpa S1**: `fusion_strategy` wajib hanya bila sumber >1 **dan** ada `sentinel1`. Tanpa S1 strategi harus null; bila dikirim ditolak 422 (`fusion_strategy must be null without sentinel1: ...`). `fusion_output_only` tanpa strategi tetap ditolak (400). Wizard menonaktifkan pilihan fusi dengan keterangan singkat bila S1 tidak dipilih, dan tidak mengirim strategi.
+
+**Why**:
+- Tabel kosong menghasilkan `land_distance` "100% laut" tanpa peringatan. Cakupan tabel tidak bisa dibaca balik dengan andal (`ogr2ogr -spat` menyimpan poligon utuh, jadi `ST_Extent` melebihi cakupan sebenarnya), sehingga "AOI tanpa daratan" tidak bisa dipastikan laut lepas. Layer yang tidak ada terlihat jelas; layer yang salah tidak.
+- Temp sistem ada di C: yang nyaris penuh, dan ZIP yang gagal tertinggal (dua sisa 2,6 GB dan 1,6 GB ditemukan). Folder sementara sengaja di luar `data/datasets/` supaya tidak terbaca sebagai dataset oleh `storage` atau `reuse_granule`.
+- Fusi berjangkar S1 (`_run_aux_only`: fusi tanpa S1 belum diimplementasikan). Dataset MODIS+GPM diterima dengan strategi lalu selesai tanpa satu pun file fusion.
+
+**Konsekuensi**:
+- Dataset AOI laut lepas tidak punya `land_distance.tif`. Status `skipped` menjelaskan alasannya.
+- Pembersihan startup aman walau ada unduhan berjalan: di Windows berkas terbuka gagal dihapus (diabaikan), di Linux unlink tidak memutus pembaca.
+- Dataset MODIS+GPM lama yang terlanjur menyimpan `fusion_strategy` tidak diubah. Validasi untuk dataset dengan S1 tidak berubah.
+- DOCS/INTERFACE.md kini menulis 422 (bukan 400) untuk error validasi body Create Dataset, sesuai handler `RequestValidationError` di `api/main.py`.

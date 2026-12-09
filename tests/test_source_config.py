@@ -338,6 +338,8 @@ class TestCreateDatasetWithSources:
         ({}, {"landsat": ["RAW"]}, "unknown source"),
         ({}, {"sentinel1": ["RAW"], "modis": ["RAW"]}, "fusion_strategy required"),
         ({"fusion_strategy": "HYBRID"}, {"modis": ["RAW"]}, "must be null"),
+        ({"fusion_strategy": "HYBRID"}, {"modis": ["RAW"], "gpm": ["RAW"]},
+         "fusion needs Sentinel-1"),
         ({"selected_satellites": ["S1"]}, {"modis": ["RAW"]}, "unknown"),
     ])
     def test_invalid_input_raises_before_any_insert(self, db_client, sample_region,

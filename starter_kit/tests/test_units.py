@@ -258,3 +258,63 @@ def test_track_calibration_recovers_offset():
     assert thr["A"] == -15.0
     assert -14.6 <= thr["B"] <= -13.4
     assert diag.loc[0, "pairs"] == n // 2
+
+
+def test_choose_source_auto_counts_label_ready_observations():
+    # Sentinel-1 VV wins ties and whenever it has the S1_MIN_OBS the EDA needs
+    assert labels.choose_source("auto", ["s1_vv", "modis_flood"], {"s1_vv": 5, "modis_flood": 5}) == "s1_vv"
+    assert labels.choose_source("auto", ["s1_vv", "modis_flood"],
+                                {"s1_vv": labels.S1_MIN_OBS, "modis_flood": 100}) == "s1_vv"
+    # one Sentinel-1 date against three clear MODIS days (real two-week download): MODIS
+    src, why = labels.choose_source_why("auto", ["s1_vv", "s1_vh", "modis_flood"],
+                                        {"s1_vv": 1, "s1_vh": 1, "modis_flood": 3})
+    assert src == "modis_flood"
+    assert "MODIS FLOOD 3" in why and "Sentinel-1 VV 1" in why
+    # an explicit choice is kept, auto without counts keeps the old order
+    assert labels.choose_source("s1_vv", ["s1_vv", "modis_flood"], {"s1_vv": 1, "modis_flood": 3}) == "s1_vv"
+    assert labels.choose_source("auto", ["modis_flood", "s1_vv"], None) == "s1_vv"
+
+
+def _series(n_obs, gaps=None, span=13):
+    from types import SimpleNamespace
+    return SimpleNamespace(n_obs=n_obs, label_gap_days=gaps or {}, span_days=span)
+
+
+def test_longer_range_hint_uses_label_ready_spacing():
+    from orbitkit.rules import longer_range_hint
+    # one Sentinel-1 observation: no measured gap, the 12-day repeat cycle is assumed
+    h = longer_range_hint(_series({"s1_vv": 1}, {"s1_vv": None}), "s1_vv", 1)
+    assert "roughly 12 more days" in h and "~1 days" not in h and "repeat cycle" in h
+    # three MODIS observations 6 days apart (median): 27 missing -> 162 days
+    h = longer_range_hint(_series({"modis_flood": 3}, {"modis_flood": 6.0}), "modis_flood", 27)
+    assert "roughly 162 more days" in h and "every 6 days" in h
+    # one MODIS observation in a 14-day download: density, one every 14 days
+    h = longer_range_hint(_series({"modis_flood": 1}, {"modis_flood": None}), "modis_flood", 1)
+    assert "roughly 14 more days" in h and "1 label-ready MODIS FLOOD observation(s) in 14 days" in h
+    # daily observations are described as such, never as "~1 days"
+    h = longer_range_hint(_series({"modis_flood": 10}, {"modis_flood": 1.0}), "modis_flood", 20)
+    assert "about one per day" in h and "~1 days" not in h
+
+
+def test_ts_quality_warnings():
+    from orbitkit.ts.evaluate import quality_warnings
+    bad = pd.DataFrame({"model": ["Persistence", "RF"], "kind": ["baseline", "model"],
+                        "R2": [-0.5, -0.2], "Skill_MAE": [0.0, -0.1]})
+    w = " ".join(quality_warnings(bad))
+    assert "every model has R2 < 0" in w and "skill" in w and "RF (-0.10)" in w
+    good = pd.DataFrame({"model": ["Persistence", "RF"], "kind": ["baseline", "model"],
+                         "R2": [0.3, 0.6], "Skill_MAE": [0.0, 0.2]})
+    assert quality_warnings(good) == []
+
+
+def test_px_quality_warnings():
+    from orbitkit.px.evaluate import quality_warnings
+    main = pd.DataFrame({"PR_AUC": [0.116, 0.6], "PR_AUC_dynamic": [np.nan, np.nan], "ROC_AUC": [0.27, 0.8]},
+                        index=pd.Index(["Random Forest", "Persistence"], name="model"))
+    sub = pd.DataFrame({"subset": ["all pixels", "all pixels"], "model": ["Random Forest", "Persistence"],
+                        "prevalence": [0.174, 0.174]})
+    w = " ".join(quality_warnings(main, sub))
+    assert "Random Forest (0.116)" in w and "0.174" in w and "random" in w
+    assert "ROC-AUC <= 0.5" in w and "Persistence" not in w
+    main.loc["Random Forest"] = [0.5, np.nan, 0.9]
+    assert quality_warnings(main, sub) == []

@@ -249,6 +249,13 @@ alembic/versions/__pycache__/
 !scripts/models_src/shots/
 !scripts/models_src/shots/*.png
 
+# Ikon situs (favicon, apple-touch, PWA 192/512) dirujuk langsung oleh HTML;
+# *.png di atas membuatnya tidak pernah ikut ter-commit.
+!web/assets/favicon-32.png
+!web/assets/apple-touch-icon.png
+!web/assets/icon-192.png
+!web/assets/icon-512.png
+
 # ---------------------------------------------------------------------------
 # STARTER KIT (starter_kit/, web/starter-kit/)
 # ---------------------------------------------------------------------------

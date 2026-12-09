@@ -54,6 +54,14 @@ S.save_table(main, "px_metrics_test")
 S.save_table(sub, "px_metrics_subsets")
 main.round(4)
 
+# %% [markdown]
+# **Is any model useful?** A random guess has a PR-AUC equal to the water share (`prevalence` above) and a
+# ROC-AUC of 0.5. The cell below warns when a model is at or below that.
+
+# %%
+warnings_test = E.quality_warnings(main, sub)
+E.print_warnings(warnings_test)
+
 # %%
 sub.round(4)
 
@@ -119,5 +127,5 @@ per.round(3)
 # ## 6. Conclusions
 
 # %%
-for line in E.conclusions(main, fit, area, rec, notes, n_test=len(P.test_k)):
+for line in E.conclusions(main, fit, area, rec, notes, n_test=len(P.test_k), sub=sub):
     print("-", line)

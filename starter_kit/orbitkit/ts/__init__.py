@@ -88,7 +88,7 @@ def export(S, T: TSData, results: dict, choose_on: str = "val") -> Path:
     default; never choose on test) with its predictions and a meta.json."""
     import shutil
     from ..export import write_meta
-    from .evaluate import metrics_table, status_table
+    from .evaluate import metrics_table, quality_warnings, status_table
     vt = metrics_table(results, choose_on).sort_values("MAE").reset_index(drop=True)
     tt = metrics_table(results, "test").set_index("model")
     best = str(vt.loc[0, "model"])
@@ -118,6 +118,7 @@ def export(S, T: TSData, results: dict, choose_on: str = "val") -> Path:
                   "val_start": str(T.obs.at[int(T.idx_val[0]), "date"].date()),
                   "test_start": str(T.obs.at[int(T.idx_test[0]), "date"].date())},
         "notes": T.notes,
+        "quality_warnings": quality_warnings(tt.reset_index()),
     }
     L = info.get("L")
     if info.get("kind") != "baseline" and L:
@@ -130,6 +131,8 @@ def export(S, T: TSData, results: dict, choose_on: str = "val") -> Path:
                "all_models_test": tt.reset_index().to_dict(orient="records")}
     p = write_meta(dest, "timeseries", best, metrics, S=S, extra=extra)
     print(f"Best model on {'validation' if choose_on == 'val' else choose_on}: {best}. Exported to {dest}")
+    for w in extra["quality_warnings"]:
+        print(w)
     for f in sorted(dest.iterdir()):
         print("  ", f.name)
     return p

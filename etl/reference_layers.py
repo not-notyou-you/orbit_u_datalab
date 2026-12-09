@@ -156,6 +156,24 @@ def _ensure_land(masks_dir, bbox, transform, shape, url, force) -> str:
         return "skipped: DATABASE_URL is not set"
     try:
         geoms = lm.fetch_land_geometries(bbox, url)
+        if not geoms:
+            # Nol poligon TIDAK ditulis sebagai "100% laut". Penyebabnya bisa
+            # tabel kosong/belum dimuat, atau AOI di luar cakupan -spat saat
+            # dimuat (ogr2ogr dipotong ke Indonesia) — keduanya membuat seluruh
+            # AOI tampak laut padahal tidak. AOI yang sungguh di laut lepas ikut
+            # dilewati: layer yang tidak ada jelas terlihat, layer yang salah
+            # tidak. Cakupan tabel tidak bisa dipercaya dari ST_Extent karena
+            # poligon tidak dipotong ke -spat.
+            if not lm.land_table_has_rows(url):
+                reason = (f"skipped: tabel {lm.LAND_TABLE} kosong atau belum "
+                          "ada — " + lm.LOAD_HINT)
+            else:
+                reason = (f"skipped: tidak ada poligon daratan di "
+                          f"{lm.LAND_TABLE} yang memotong AOI {tuple(bbox)} — "
+                          "AOI di laut lepas atau di luar cakupan data yang "
+                          "dimuat; bila AOI memuat daratan, " + lm.LOAD_HINT)
+            logger.warning("[%s] land_distance tidak ditulis: %s", MODULE, reason)
+            return reason
         land = lm.rasterize_land(geoms, transform, shape)
         arr, note = lm.build_land_distance(land, transform, bbox)
         lm.write_cog(

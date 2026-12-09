@@ -72,6 +72,7 @@ class SeriesProfile:
     tracks: list[dict]
     s1_offsets: dict[str, int]
     sources: list[str]
+    label_gap_days: dict = field(default_factory=dict)   # label source -> median gap (days) between label-ready dates
 
 
 @dataclass
@@ -241,6 +242,11 @@ def build_series(sid: str, obs: list[Observation], df: pd.DataFrame, lon: float)
                      if lay in all_layers and sdf[{"s1_vv": "s1_cov", "s1_vh": "vh_cov",
                                                    "modis_flood": "flood_cov"}[k]].fillna(0).gt(0).any()]
     n_obs = {k: int(label_ready(sdf, k).groupby(sdf["date"].dt.normalize()).any().sum()) for k in label_sources}
+    label_gap_days = {}
+    for k in label_sources:
+        ready_dates = sdf.loc[label_ready(sdf, k), "date"].dt.normalize().drop_duplicates().sort_values()
+        g = ready_dates.diff().dt.days.dropna()
+        label_gap_days[k] = float(g.median()) if len(g) else None
     same_day = int(label_ready(sdf, "s1_vv").sum()) if "s1_vv" in label_sources else 0
 
     s1 = sdf[sdf["s1_cov"].fillna(0) > 0]
@@ -270,6 +276,7 @@ def build_series(sid: str, obs: list[Observation], df: pd.DataFrame, lon: float)
         grid=grid_summary(sobs), tracks=tracks, s1_offsets=s1_offsets,
         sources=sorted({s for o in sobs for s in o.sources} or
                        {k.split("/")[0].upper() for k in all_layers}),
+        label_gap_days=label_gap_days,
     )
 
 

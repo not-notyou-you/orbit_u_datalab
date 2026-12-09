@@ -422,6 +422,10 @@ Nothing downstream loses alignment: both consumers reproject to their own target
 
 Both are optional and non-fatal — a reference-layer failure never fails a job — and are exposed by `GET /api/datasets/{id}/masks`.
 
+**`land_distance` only sees the AOI.** Land polygons are clipped to the AOI bbox and the distance transform runs on the dataset grid alone, so the "coast" is wherever a non-land pixel exists *inside* the AOI. For an inland AOI (e.g. Depok) the value is the distance to the nearest non-land pixel within the AOI, not to the real coastline outside it; an AOI with no non-land pixel at all has no coastline to measure against, and its values should not be read as a distance to the sea. Use it as a sea mask for coastal AOIs, not as a true distance-to-coast for inland ones.
+
+**No land polygon, no layer.** If `fetch_land_geometries` returns nothing for the AOI, `_ensure_land` does **not** write `land_distance.tif` (it used to write the whole AOI as 100% sea, silently). It returns `"skipped: ..."` and logs a warning; `land_table_has_rows` tells the two causes apart: an empty/missing `reference_land_polygons` table ("load it with `ogr2ogr -f PGDUMP`, see migration 023"), or a filled table with no polygon touching the AOI (open sea, or outside the `-spat` extent that was loaded). The second case is skipped too rather than written as sea, because the table's real coverage cannot be read back reliably (`ogr2ogr -spat` keeps whole polygons, so `ST_Extent` overstates it) — a missing layer is visible, a wrong one is not.
+
 **Idempotency is grid-aware, not just existence-aware.** `_ensure_land`/`_ensure_occurrence` used to return `"exists"` the moment the `.tif` was present. When several sub-datasets are later pinned to one shared `fusion_grid` (see D19 in DOCS/DECISIONS.md), a mask built before the pin silently stops matching the stack it sits next to — same file, same location, no error, wrong pixels. The guard now compares the existing file's grid against the pinned `fusion_grid` (`_grid_matches`, half-pixel tolerance for JSON round-trip error) and rebuilds automatically on mismatch (D20). `audit_dataset_grids` (`module9_fusion.py`) additionally checks every *stack's* grid against the pin on every fusion run and warns without failing — this catches stacks that predate a pin and can only be fixed by re-fusing (see Rebuilding a Date, below).
 
 ## Rebuilding a Date Without Re-downloading
@@ -527,6 +531,13 @@ That path is **not implemented**. Implementing it means more than picking a grid
 you also need a date driver for a pipeline that currently has no scene loop for
 non-S1 sources. Do not add a half version that silently produces stacks on an
 arbitrary grid.
+
+Validation follows this: `fusion_strategy` is required only when `sources` has
+more than one key **and** includes `sentinel1`. Without S1 it must be null
+(422 otherwise) — a MODIS+GPM dataset used to be accepted with a strategy and
+then finish without a single fusion file. MODIS/GPM are still downloaded and
+processed per day (`_run_aux_only`); the wizard disables the fusion choices with
+a short note when Sentinel-1 is not selected.
 
 ### 3. Traps already paid for
 
