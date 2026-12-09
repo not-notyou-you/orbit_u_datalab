@@ -761,7 +761,7 @@ Aturan per path ada di `required_level()` (dependency global `access_guard`); ke
 **Decision**:
 - **Mask daratan**: bila tidak ada poligon `reference_land_polygons` yang memotong AOI, `land_distance.tif` tidak ditulis; `_ensure_land` mengembalikan `"skipped: ..."` dan mencatat `logger.warning`. `land_table_has_rows` membedakan tabel kosong/belum ada (pesan menyebut `ogr2ogr -f PGDUMP`, migrasi 023) dari tabel berisi tapi AOI tidak memotong daratan. Kasus kedua juga dilewati, tidak ditulis sebagai laut.
 - **ZIP unduhan**: dibangun di `data/_tmp_downloads/` (sejajar `data/datasets/`), bukan di temp sistem. Berkas dihapus bila pembuatan ZIP gagal, dihapus `BackgroundTask` setelah respons terkirim, dan sisa `dl_*.zip` dibersihkan saat startup API.
-- **Fusi tanpa S1**: `fusion_strategy` wajib hanya bila sumber >1 **dan** ada `sentinel1`. Tanpa S1 strategi harus null; bila dikirim ditolak 422 (`fusion_strategy must be null without sentinel1: ...`). `fusion_output_only` tanpa strategi tetap ditolak (400). Wizard menonaktifkan pilihan fusi dengan keterangan singkat bila S1 tidak dipilih, dan tidak mengirim strategi.
+- **Fusi tanpa S1** (*disupersede D37*: tanpa S1 kini `FULL_COVERAGE` diterima dan menghasilkan stack MODIS+GPM; yang tetap ditolak 422 hanya `CO_OCCURRENCE`/`HYBRID`): `fusion_strategy` wajib hanya bila sumber >1 **dan** ada `sentinel1`. Tanpa S1 strategi harus null; bila dikirim ditolak 422 (`fusion_strategy must be null without sentinel1: ...`). `fusion_output_only` tanpa strategi tetap ditolak (400). Wizard menonaktifkan pilihan fusi dengan keterangan singkat bila S1 tidak dipilih, dan tidak mengirim strategi.
 
 **Why**:
 - Tabel kosong menghasilkan `land_distance` "100% laut" tanpa peringatan. Cakupan tabel tidak bisa dibaca balik dengan andal (`ogr2ogr -spat` menyimpan poligon utuh, jadi `ST_Extent` melebihi cakupan sebenarnya), sehingga "AOI tanpa daratan" tidak bisa dipastikan laut lepas. Layer yang tidak ada terlihat jelas; layer yang salah tidak.
@@ -773,3 +773,86 @@ Aturan per path ada di `required_level()` (dependency global `access_guard`); ke
 - Pembersihan startup aman walau ada unduhan berjalan: di Windows berkas terbuka gagal dihapus (diabaikan), di Linux unlink tidak memutus pembaca.
 - Dataset MODIS+GPM lama yang terlanjur menyimpan `fusion_strategy` tidak diubah. Validasi untuk dataset dengan S1 tidak berubah.
 - DOCS/INTERFACE.md kini menulis 422 (bukan 400) untuk error validasi body Create Dataset, sesuai handler `RequestValidationError` di `api/main.py`.
+
+## D36: Kandidat Merge per Grid, Grid Sejajar dari Wizard, Cancel di Dalam Unduhan Granule
+
+**Modul**: [etl/dataset_merge.py](../etl/dataset_merge.py), [api/routes/merge.py](../api/routes/merge.py), [etl/module9_fusion.py](../etl/module9_fusion.py) (`aligned_fusion_grid`), [etl/dataset_manager.py](../etl/dataset_manager.py), [api/schemas.py](../api/schemas.py), [etl/download_guard.py](../etl/download_guard.py), [etl/module7_modis_download.py](../etl/module7_modis_download.py), [etl/module8_gpm_download.py](../etl/module8_gpm_download.py), [etl/module5_orchestrator.py](../etl/module5_orchestrator.py), [etl/pipeline_logger.py](../etl/pipeline_logger.py), [web/app.js](../web/app.js) + [web/app.html](../web/app.html) + [web/style.css](../web/style.css).
+
+**Decision**:
+- **Kandidat merge**: `find_candidates` mengelompokkan per (tanggal, `processing_level`), lalu per grid yang cocok (crs, ukuran piksel, fase origin), strategi fusi, dan himpunan lapisan; satu stack per dataset, PROCESSED didahulukan (`one_per_dataset`, dipakai juga `POST /api/merge/run`). Kelompok ≥2 dataset menjadi kandidat yang bisa digabung. Stack tanpa pasangan pada tanggal yang juga dimiliki dataset lain dikembalikan sebagai kandidat terhalang dengan `blocked_reason`. Panel Merge menampilkan kandidat terhalang (redup, alasan, tanpa tombol) di bawah yang bisa digabung.
+- **Grid sejajar dari wizard**: `CreateDatasetRequest.align_grid_with_dataset_id` (opsional; 422 tanpa `fusion_strategy`). `DatasetManager` memeriksa acuan ada, `COMPLETED`, dan punya `fusion_grid` (400 bila tidak), lalu menulis `fusion_grid` dataset baru saat dibuat: kisi acuan (crs, ukuran piksel, fase) yang diperluas per piksel utuh sampai mencakup AOI baru, bukan grid acuan apa adanya. Listing membawa `has_fusion_grid` dan `grid_aligned_with`.
+- **Cancel di dalam unduhan**: event cancel job dipasang per thread (`dg.set_cancel_event`). `_download_with_retry` M7/M8 memeriksanya sebelum tiap attempt dan per chunk; jeda retry memakai event thread. `DownloadCancelled` kini turunan `BaseException`. Orkestrator menangkapnya di `_ingest_aux_days`, `_pipeline_worker` (menguras antrean unduhan sampai sentinel), `_download_one`, dan `run_dataset_job`.
+
+**Why**:
+- Pengelompokan lama per tanggal saja memasukkan stack RAW dan PROCESSED dataset 2 (AOI penuh, HYBRID) ke kelompok yang sama dengan strip dataset 5 dan 6 (CO_OCCURRENCE). Lapisannya berbeda, jadi seluruh kelompok terhalang, dan UI yang menyaring kandidat terhalang menyembunyikan panel sepenuhnya.
+- Grid acuan apa adanya akan memotong AOI baru ke kotak dataset acuan, karena grid yang dipaku menentukan ekstensi stack (`_dataset_fusion_grid`). Yang dibutuhkan merge hanya selisih origin kelipatan bulat piksel (`GridSignature.compatible_with`). Sebelumnya `fusion_grid` strip harus diisi manual di database.
+- Lapisan `except Exception` per tile, band, dan sumber di M7/M8/M9 menelan pembatalan sebagai kegagalan granule, sehingga cancel baru terbaca orkestrator per hari (~10 menit). Pola yang sama dengan `asyncio.CancelledError`: pembatalan bukan kegagalan.
+
+**Konsekuensi**:
+- Dua kelompok yang sama-sama bisa digabung pada tanggal yang sama tetap berbagi satu berkas `data/merged/merged_{date}.h5`; menggabung yang kedua butuh `overwrite`. Belum ada nama keluaran per kelompok.
+- Grid sejajar hanya untuk acuan EPSG:4326 tanpa rotasi (semua grid yang dipaku module9 memenuhi ini). Resolusi S1 dataset baru di-resample tipis ke kisi acuan, sama seperti grid konstanta AOI.
+- Hari aux yang dibatalkan di tengah tidak dihitung ok/gagal dan tidak ditandai selesai, jadi resume mengulanginya. Berkas `.part` dihapus. `plog.stage` menghentikan sampler tanpa mencatat FAILED.
+- Kode baru yang menangkap `BaseException` atau memakai `except:` kosong di jalur unduhan akan menelan cancel lagi.
+
+## D37: Fusi Tanpa Sentinel-1 (MODIS+GPM, FULL_COVERAGE, Grid MODIS 500 m)
+
+**Modul**: [etl/database_client.py](../etl/database_client.py) (`_validate_fusion_strategy`), [api/schemas.py](../api/schemas.py), [etl/fusion_strategies.py](../etl/fusion_strategies.py) (`strategies_without_s1`, `grid_family`), [etl/module9_fusion.py](../etl/module9_fusion.py) (`_modis_grid`, `_dataset_fusion_grid`, `create_fusion_stack`), [etl/module5_orchestrator.py](../etl/module5_orchestrator.py) (`_run_aux_only`), [etl/module10_generate_preview.py](../etl/module10_generate_preview.py), [etl/dataset_manager.py](../etl/dataset_manager.py), [etl/dataset_merge.py](../etl/dataset_merge.py), [web/app.js](../web/app.js) + [web/app.html](../web/app.html) + [web/style.css](../web/style.css). Menggantikan butir "Fusi tanpa S1" di D35.
+
+**Decision**:
+- **Validasi**: tanpa `sentinel1` dan sumber >1, `fusion_strategy` boleh null (tanpa fusi, seperti sebelumnya) atau `FULL_COVERAGE`. `CO_OCCURRENCE`/`HYBRID` ditolak 422: `without sentinel1 only fusion_strategy FULL_COVERAGE (or null) is allowed: ...`.
+- **Hasil**: satu HDF5 per hari (`fusion_{date}_fullcoverage_{level}.h5`) berisi group `modis/` dan `gpm/` saja, tanpa group `sentinel1/`. Atribut root `sources = [MODIS, GPM]`, `grid_family = "modis"`, tanpa `s1_offset_days`. Baris `data_products` menempel ke scene placeholder FUSION per tanggal, dan induk lineage-nya produk MODIS/GPM yang dibaca.
+- **Grid**: kisi MODIS 500 m (`MODIS_GRID_RES_DEG` = 1/240°) di atas AOI, origin dibulatkan ke kelipatan 1/240°, dipaku di `datasets.fusion_grid` dengan `origin = family = "modis"`. FLOOD 250 m turun dengan nearest, NDVI/NDWI bilinear, GPM 0,1° naik dengan nearest. Aturan resampling per lapisan sama dengan di grid S1.
+- **Orkestrasi**: `_run_aux_only` mengunduh dan memproses aux semua hari lebih dulu, lalu per hari menjalankan PREVIEW (grid preview bersama dari raster MODIS) dan FUSION. Job FAILED bila fusi diminta tapi tidak ada satu stack pun yang ditulis. Dataset MODIS+GPM lama yang menyimpan `CO_OCCURRENCE`/`HYBRID` melewati FUSION dengan peringatan.
+- **Keluarga grid**: `fusion_grid.family` bernilai `"s1"` atau `"modis"`. Grid lama tanpa kunci ini dihitung `"s1"`. `align_grid_with_dataset_id` hanya diterima antar keluarga yang sama (400 bila berbeda). Listing membawa `fusion_grid_family`. Merge memisahkan kelompok per keluarga dan menolak campuran dengan alasan "Stacks with and without Sentinel-1 cannot be merged".
+- **Wizard**: tanpa S1, CO-OCCURRENCE dan HYBRID dinonaktifkan, muncul pilihan NO FUSION, dan salah satunya wajib dipilih. Catatan `#fusionNeedsS1` menjelaskan grid MODIS 500 m. Toleransi S1 disembunyikan. Daftar acuan grid disaring per keluarga.
+
+**Why**:
+- D35 menolak strategi tanpa S1 karena jalurnya belum ada. Deret harian MODIS+GPM tetap berguna sebagai stack yang bisa ditumpuk, misalnya sebagai baseline tanpa SAR atau untuk AOI dan periode yang tidak punya scene S1.
+- Hanya FULL_COVERAGE yang punya tanggal fusi tanpa S1. Dua strategi lain merakit per tanggal scene, jadi tanpa S1 rencananya kosong dan dataset akan selesai tanpa satu berkas pun, kegagalan diam yang sama dengan sebelum D35.
+- Grid 1/240° adalah sel sinusoidal MODIS 500 m di ekuator dan tepat 2×2 sel MCDWD 250 m. Kisi ini tidak memperhalus data ke resolusi yang tidak dimiliki sensor mana pun. Origin yang dibulatkan membuat dua dataset MODIS+GPM di AOI berbeda selalu sefase, sehingga bisa di-merge tanpa opsi align.
+- Kisi S1 (~10 m) dan kisi MODIS tidak pernah sefase. Menyejajarkan dataset tanpa S1 ke kisi S1 berarti meng-upsample MODIS sekitar 50× tanpa manfaat, dan arah sebaliknya merusak resolusi S1.
+
+**Konsekuensi**:
+- ~~Seperti dataset ber-S1, tier FUSED hanya masuk `required_tiers` bila ada sumber PROCESSED. Dataset MODIS+GPM yang semuanya RAW (mis. dataset 7) tidak berfusi walau memilih FULL_COVERAGE.~~ Di-supersede [D38](#d38-dataset-raw-only-tetap-berfusi-stack-level-raw): dataset RAW-only berstrategi kini berfusi menjadi stack level RAW.
+- `fusion_products.s1_scene_id` dan `source_scenes.s1_scene_id` di sidecar menunjuk scene placeholder FUSION, bukan scene S1, sama seperti hari tanpa S1 pada FULL_COVERAGE ber-S1.
+- PREVIEW tanpa S1 hanya dirender di jalur fusi. Dataset MODIS+GPM tanpa strategi tetap tanpa preview, seperti sebelumnya.
+- Stack MODIS+GPM dan stack ber-S1 tidak bisa di-merge satu sama lain. Hasil merge membawa `grid_family`.
+
+## D38: Dataset RAW-only Tetap Berfusi (Stack Level RAW)
+
+**Modul**: [etl/database_client.py](../etl/database_client.py) (`derive_required_tiers`), [etl/dataset_manager.py](../etl/dataset_manager.py) (`required_tiers_for_run`, komentar `STAGE_TIER_INDEX`), [etl/module5_orchestrator.py](../etl/module5_orchestrator.py) (`_run_dataset_job`), [etl/refusion.py](../etl/refusion.py), [etl/dataset_merge.py](../etl/dataset_merge.py) (`merge_stacks`), [web/app.js](../web/app.js) (`renderPreviewEmpty`). Menggantikan konsekuensi pertama D37 ("FUSED hanya masuk `required_tiers` bila ada sumber PROCESSED") dan aturan yang sama untuk dataset ber-S1 di docstring lama `derive_required_tiers`.
+
+**Decision**:
+- `derive_required_tiers(configs, with_fusion=True)` menambah FUSED apa pun level sumbernya. Dataset yang semua sumbernya RAW dengan strategi fusi mendapat `required_tiers = [RAW, ALIGNED, FUSED]` dan menulis satu stack level RAW per tanggal (`fusion_{date}_{strategi}_raw.h5`) dari artefak ALIGNED, sama dengan stack RAW pada dataset RAW+PROCESSED.
+- Berlaku dengan S1 (S1+MODIS+GPM RAW, ketiga strategi) dan tanpa S1 (MODIS+GPM RAW, hanya FULL_COVERAGE). Kombinasi yang tidak bisa dirakit builder tetap ditolak 422 di semua level: `CO_OCCURRENCE`/`HYBRID` tanpa `sentinel1` (pesan D37). Kombinasi lain sudah didukung `create_fusion_stack` lewat `ProcessingPlan.output_levels() == ("RAW",)`.
+- Tahap tetap dipangkas per sumber. FUSED (rank 4) membuat `compute_skip_stages` tidak melewati apa pun secara global, tetapi LEE_FILTER/QUALITY_ANALYTICS/GOLD_EXPORT S1 tetap dilewati lewat `SourcePlan.s1_skip_stages()`, dan MODIS/GPM hanya membangun `targets()` level RAW (ALIGNED). `compute_tiers_to_delete` menyimpan rank 0, 1, dan 4, jadi berkas RAW/ALIGNED yang diminta tidak terhapus.
+- PREVIEW ikut jalan pada level RAW (dari ALIGNED), tetap tunduk pada `generate_preview`/`preview_options`. Dataset RAW-only tanpa strategi tetap tanpa preview.
+- Dataset RAW-only yang dibuat sebelum D38 (mis. dataset 7) menyimpan `required_tiers` tanpa FUSED. Kolomnya tidak ditulis ulang. `required_tiers_for_run()` menambah FUSED di memori run (orchestrator dan `etl/refusion.py`) bila semua sumber RAW dan dataset layak fusi. Dataset dengan sumber PROCESSED tidak disentuh (Daerah Live sengaja menyimpan `["COG"]`).
+- Merge: kandidat sudah dikelompokkan per (tanggal, level). Berkas gabungan kini membawa `processing_level` dari stack masukannya (RAW untuk dua dataset RAW-only), bukan selalu PROCESSED.
+- Wizard tidak menyembunyikan fusi untuk pilihan RAW-only. Hanya pesan galeri preview kosong yang disesuaikan: preview juga dirender bersama stack fusi.
+
+**Why**:
+- Aturan lama beralasan bahwa fusi menyusun stack dari COG. Sejak stack RAW ada (`SourcePlan.tier_for_run` membaca ALIGNED untuk level RAW, D37 e2e menulis `fusion_*_fullcoverage_raw.h5` dari MODIS+GPM RAW), alasan itu tidak berlaku. Akibatnya kegagalan diam: dataset diterima dengan strategi, kartunya menampilkan strategi itu, tetapi job selesai tanpa satu stack pun.
+- Menolak strategi untuk RAW-only (alternatif) akan memaksa pengguna memproses PROCESSED hanya untuk mendapat stack, padahal stack RAW justru yang dipakai untuk studi tanpa Lee filter/turunan.
+
+**Konsekuensi**:
+- Dataset RAW-only berstrategi kini menghasilkan HDF5 dan PNG preview level RAW, jadi ukurannya bertambah sebesar itu. `fusion_output_only` berlaku seperti biasa (menghapus laci RAW per-satelit setelah stack ditulis).
+- Dataset RAW-only lama yang di-retry/resume ikut berfusi tanpa perubahan di database. `datasets.required_tiers` lama tetap tanpa FUSED, jadi kartu/laporan yang membaca kolom itu tidak berubah sampai datasetnya dibuat ulang.
+
+## D39: ZIP Unduhan Tanpa Cache Granule, masks/ untuk Semua Dataset
+
+**Modul**: [etl/folder_manager.py](../etl/folder_manager.py) (`is_internal_path`, `deliverable_files`), [api/routes/datasets.py](../api/routes/datasets.py) (`download_dataset`), [etl/module5_orchestrator.py](../etl/module5_orchestrator.py) (`_dir_size_bytes`, `_pin_reference_grid`, `_ensure_reference_layers`, `_run_aux_only`, `_run_dataset_job`).
+
+**Decision**:
+- Semua varian ZIP `GET /api/datasets/{id}/download` (penuh, per tier, per source) membuang `_granule_cache/`, `_work/`, folder `_tmp*`, dan berkas `.part`. Ukuran dataset (`datasets.total_size_bytes`, dihitung `_dir_size_bytes`) juga tidak menghitungnya. Ringkasan storage tetap menghitung cache karena isinya pemakaian disk.
+- Di akhir setiap job (jalur tanpa S1 dan jalur S1), orchestrator memanggil `_ensure_reference_layers(jc, pin_grid=True)`. Bila fusion belum memaku `fusion_grid`, grid yang sama dengan pilihan fusion dipaku lebih dulu: tanpa S1 kisi MODIS 500 m, dengan S1 grid AOI pada resolusi raster S1 (tidak dipaku bila belum ada raster S1).
+- Dataset 7 yang sudah ada mendapat `masks/` sekali lewat `_ensure_land`/`_ensure_occurrence` di kisi MODIS 500 m. Hanya berkas `masks/` yang ditambah; `fusion_grid`-nya di DB tidak diubah.
+
+**Why**:
+- Uji pengguna: ZIP dataset 7 berukuran 6 GB padahal hasilnya sekitar 2 MB, dan 2,16 GB dari 2,35 GB data dataset 2 adalah cache. Cache granule hanya input untuk mosaik/crop, bukan hasil dataset.
+- `ensure_reference_layers` butuh grid terpaku dan hanya dipanggil sesudah fusion. Dataset RAW-only/tanpa fusi (dataset 7) tidak pernah memaku grid, jadi `masks/` tidak pernah dibangun, sementara dataset 2 yang berfusi memilikinya.
+
+**Konsekuensi**:
+- ZIP dataset 7 turun dari sekitar 6 GB menjadi 0,2 MB, dan dataset 2 dari 2,35 GB menjadi 157 MB. Kartu dataset menampilkan ukuran hasil, bukan ukuran disk.
+- `?tier=raw` pada dataset MODIS/GPM yang tier RAW-nya hanya berisi cache kini mengembalikan 404.
+- Dataset tanpa fusi kini punya `fusion_grid` terpaku sesudah job pertamanya. Bila nanti difusikan, fusion memakai grid itu, yang sama dengan grid yang akan dipilihnya sendiri.

@@ -93,7 +93,7 @@ automatic decision with its reason.
 | `ts_10_baselines` | Persistence, same-track persistence, monthly climatology |
 | `ts_11_random_forest`, `ts_12_svr` | Conventional models with time-series cross-validation |
 | `ts_20_lstm`, `ts_21_cnn1d` | Deep models, several seeds |
-| `ts_90_evaluate` | Compares the models you ran: MAE, RMSE, R², skill vs persistence, bootstrap confidence intervals, Diebold-Mariano tests, permutation importance |
+| `ts_90_evaluate` | Compares the models you ran: MAE, RMSE, R², skill vs persistence, bootstrap confidence intervals, Diebold-Mariano tests, permutation importance; warns when no model beats the mean, persistence or the monthly climatology, when predictions are almost constant, and when the test dates are much wetter than the training dates |
 | `ts_99_export` | Best model, predictions and `meta.json` |
 | `px_02_prepare` | Pixel map: per-pixel features, sequences, split by date |
 | `px_10_persistence` | Persistence baseline |
@@ -132,6 +132,7 @@ Results go to `results/<task>/` (`eda`, `timeseries`, `pixelmap`; each with `fig
 | `land_distance.tif` present / absent | Land mask from it, or sea detected as persistently dark water touching the image edge (`[landmask] fallback`, `none` for inland areas) |
 | Dates on slightly different grids | Everything is resampled onto one analysis grid |
 | Large grids | Aggregated by an automatic factor (`[grid] step`) |
+| No `land_distance.tif` | The finest MODIS/GPM grid is the reference (never the ~10 km IMERG grid); `check` and the notebooks use the same grid rule |
 | No rain layer | Rain features and rain sections are skipped |
 
 ## 7. Configuration

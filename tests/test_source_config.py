@@ -142,14 +142,78 @@ class TestDeriveRequiredTiers:
             "RAW", "ALIGNED", "DESPECKLED", "COG"
         ]
 
-    def test_fusion_added_only_with_cog(self):
-        """Fusi menyusun stack dari COG, jadi dataset RAW-only tidak dapat FUSED."""
+    def test_fusion_added_with_processed_sources(self):
         assert "FUSED" in derive_required_tiers(
             {"SENTINEL1": ["PROCESSED"], "MODIS": ["PROCESSED"]}, with_fusion=True
         )
-        assert "FUSED" not in derive_required_tiers(
-            {"SENTINEL1": ["RAW"], "MODIS": ["RAW"]}, with_fusion=True
-        )
+
+    @pytest.mark.parametrize("configs", [
+        {"SENTINEL1": ["RAW"], "MODIS": ["RAW"]},
+        {"SENTINEL1": ["RAW"], "MODIS": ["RAW"], "GPM": ["RAW"]},
+        {"MODIS": ["RAW"], "GPM": ["RAW"]},
+    ])
+    def test_raw_only_with_strategy_gets_fused_and_nothing_processed(self, configs):
+        """D38: RAW-only + strategi -> stack fusi RAW. Hanya FUSED yang
+        ditambahkan; tidak ada tier rank 2 atau COG yang ikut terminta."""
+        assert derive_required_tiers(configs, with_fusion=True) == [
+            "RAW", "ALIGNED", "FUSED"
+        ]
+
+    def test_raw_only_without_strategy_has_no_fused(self):
+        assert derive_required_tiers(
+            {"MODIS": ["RAW"], "GPM": ["RAW"]}, with_fusion=False
+        ) == ["RAW", "ALIGNED"]
+
+
+class TestRawOnlyFusionStages:
+    """D38: FUSED (rank 4) di dataset RAW-only tidak boleh membuka tahap
+    PROCESSED atau membuat berkas RAW yang diminta terhapus."""
+
+    RAW_FUSED = ["RAW", "ALIGNED", "FUSED"]
+
+    def test_skip_stages_open_preview_and_fusion(self):
+        from etl.dataset_manager import compute_skip_stages
+        # Rank tertinggi 4: secara global tidak ada yang dilewati ...
+        assert compute_skip_stages(self.RAW_FUSED) == set()
+
+    def test_s1_processed_stages_still_skipped(self):
+        """... tahap PROCESSED S1 dipangkas per sumber, seperti orchestrator
+        menyatukannya (compute_skip_stages | s1_skip_stages)."""
+        from etl.dataset_manager import compute_skip_stages
+        from etl.processing_plan import plan_from_configs
+
+        plan = plan_from_configs(1, {"SENTINEL1": ["RAW"], "MODIS": ["RAW"], "GPM": ["RAW"]})
+        skip = compute_skip_stages(self.RAW_FUSED) | plan.get("SENTINEL1").s1_skip_stages()
+        assert skip == {"LEE_FILTER", "QUALITY_ANALYTICS", "GOLD_EXPORT"}
+        assert "FUSION" not in skip and "PREVIEW" not in skip
+        # MODIS/GPM RAW hanya punya target ALIGNED level RAW.
+        for name in ("MODIS", "GPM"):
+            targets = plan.get(name).targets()
+            assert {t for ts in targets.values() for t in ts} == {("ALIGNED", "RAW")}
+        assert plan.output_levels() == ("RAW",)
+
+    def test_requested_raw_tiers_never_deleted(self):
+        from etl.dataset_manager import compute_tiers_to_delete
+        assert compute_tiers_to_delete(["RAW", "ALIGNED", "FUSED"], self.RAW_FUSED) == set()
+
+    def test_run_tiers_backfill_fused_for_legacy_raw_only(self):
+        """Dataset RAW-only pra-D38 menyimpan required_tiers tanpa FUSED."""
+        from etl.dataset_manager import required_tiers_for_run
+        from etl.processing_plan import plan_from_configs
+
+        raw = plan_from_configs(1, {"MODIS": ["RAW"], "GPM": ["RAW"]})
+        assert required_tiers_for_run(["RAW", "ALIGNED"], raw, "FULL_COVERAGE") == self.RAW_FUSED
+        # Tanpa strategi, atau satu sumber: tidak disentuh.
+        assert required_tiers_for_run(["RAW", "ALIGNED"], raw, None) == ["RAW", "ALIGNED"]
+        single = plan_from_configs(1, {"MODIS": ["RAW"]})
+        assert required_tiers_for_run(["RAW", "ALIGNED"], single, "FULL_COVERAGE") == [
+            "RAW", "ALIGNED"
+        ]
+        # Ada sumber PROCESSED (mis. Daerah Live ["COG"]): tidak disentuh.
+        mixed = plan_from_configs(1, {"SENTINEL1": ["PROCESSED"], "MODIS": ["PROCESSED"]})
+        assert required_tiers_for_run(["COG"], mixed, "CO_OCCURRENCE") == ["COG"]
+        # Sudah memuat FUSED (atau nama lama FUSION): tidak digandakan.
+        assert required_tiers_for_run(["RAW", "FUSION"], raw, "FULL_COVERAGE") == ["RAW", "FUSION"]
 
 
 class TestValidators:
@@ -339,7 +403,7 @@ class TestCreateDatasetWithSources:
         ({}, {"sentinel1": ["RAW"], "modis": ["RAW"]}, "fusion_strategy required"),
         ({"fusion_strategy": "HYBRID"}, {"modis": ["RAW"]}, "must be null"),
         ({"fusion_strategy": "HYBRID"}, {"modis": ["RAW"], "gpm": ["RAW"]},
-         "fusion needs Sentinel-1"),
+         "only fusion_strategy FULL_COVERAGE"),
         ({"selected_satellites": ["S1"]}, {"modis": ["RAW"]}, "unknown"),
     ])
     def test_invalid_input_raises_before_any_insert(self, db_client, sample_region,

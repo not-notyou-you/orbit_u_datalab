@@ -58,6 +58,10 @@ drop_tracks = "auto"
 dedup_same_day = true
 qc_core_water = true
 max_intersection_loss = 0.02
+# Scenes whose observed pixels are almost all water (often cloud or shadow read as flood): "warn" (flag and keep), "drop" (leave out) or "off".
+suspicious_scenes = "warn"
+# Water share of a scene's valid pixels from which it counts as suspicious.
+suspicious_water_share = 0.8
 
 [landmask]
 # Land = land_distance > buffer_m (negative widens land into estuaries).

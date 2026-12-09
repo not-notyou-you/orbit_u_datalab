@@ -771,10 +771,14 @@ const SATELLITE_SOURCES = [
   },
 ];
 
+// needsS1: strategi berjangkar tanggal Sentinel-1, tidak tersedia tanpa S1.
+// noS1Only: pilihan "tanpa fusi" yang hanya muncul tanpa S1 (dengan S1 dan
+// >1 sumber strategi wajib). Nilainya NONE di form, null di payload.
 const FUSION_STRATEGIES = [
-  { value: 'CO_OCCURRENCE', label: 'CO-OCCURRENCE', desc: 'only dates where every source has data' },
+  { value: 'CO_OCCURRENCE', label: 'CO-OCCURRENCE', desc: 'only dates where every source has data', needsS1: true },
   { value: 'FULL_COVERAGE', label: 'FULL COVERAGE', desc: 'every day; MODIS/GPM downloaded daily, much larger download' },
-  { value: 'HYBRID', label: 'HYBRID', desc: 'download daily, assemble per Sentinel-1 date' },
+  { value: 'HYBRID', label: 'HYBRID', desc: 'download daily, assemble per Sentinel-1 date', needsS1: true },
+  { value: 'NONE', label: 'NO FUSION', desc: 'process MODIS and GPM per day, no fusion file', noS1Only: true },
 ];
 
 const PREVIEW_OPTION_DEFS = [
@@ -828,7 +832,7 @@ function renderSatelliteCards() {
 
 function renderFusionOptions() {
   $id('fusionList').innerHTML = FUSION_STRATEGIES.map(f =>
-    '<label class="option-row">' +
+    '<label class="option-row" data-strategy="' + f.value + '">' +
       '<input type="radio" name="fusionStrategy" value="' + f.value + '">' +
       '<span class="option-text">' +
         '<span class="option-label">' + f.label + '</span>' +
@@ -881,7 +885,7 @@ function collectSources() {
 
 function selectedFusionStrategy() {
   const picked = document.querySelector('input[name="fusionStrategy"]:checked');
-  return picked ? picked.value : null;
+  return picked && picked.value !== 'NONE' ? picked.value : null;
 }
 
 function selectedPreviewOptions() {
@@ -919,31 +923,92 @@ function syncWizardSources() {
   renderWizardReview();
 }
 
-// Fusi berjangkar Sentinel-1: strategi hanya berlaku kalau >1 sumber DAN
-// sentinel1 ikut dipilih. Tanpa S1 backend menolak strategi apa pun (422),
-// karena dataset seperti itu selesai tanpa satu pun file fusion.
+// Fusi berlaku kalau >1 sumber. Dengan Sentinel-1 ketiga strategi tersedia
+// dan wajib dipilih; tanpa S1 (MODIS+GPM, D37) hanya FULL_COVERAGE -- satu
+// HDF5 per hari di grid MODIS 500 m -- atau NO FUSION. CO_OCCURRENCE dan
+// HYBRID merakit per tanggal S1, jadi backend menolaknya tanpa S1 (422).
 function fusionApplies() {
-  const keys = enabledSourceKeys();
-  return keys.length > 1 && keys.indexOf('sentinel1') !== -1;
+  return enabledSourceKeys().length > 1;
 }
 
-// Strategi fusi wajib kalau fusionApplies() dan harus null selain itu
-// (DOCS/INTERFACE.md, "Validation"). Pilihan yang terlanjur dibuat dikosongkan saat
-// bagiannya disembunyikan/dinonaktifkan, supaya tidak ada nilai tak terlihat
-// yang ikut terkirim. Multi-sumber tanpa S1: bagiannya tetap tampil tapi
-// nonaktif, dengan keterangan kenapa.
+function fusionHasS1() {
+  return enabledSourceKeys().indexOf('sentinel1') !== -1;
+}
+
+// Keluarga grid dataset yang sedang dibuat: "s1" atau "modis" (tanpa S1).
+function wizardGridFamily() {
+  return fusionHasS1() ? 's1' : 'modis';
+}
+
+// Strategi fusi wajib kalau fusionApplies() (tanpa S1 boleh NO FUSION) dan
+// harus null selain itu (DOCS/INTERFACE.md, "Validation"). Pilihan yang
+// terlanjur dibuat dikosongkan saat bagiannya disembunyikan/dinonaktifkan,
+// supaya tidak ada nilai tak terlihat yang ikut terkirim.
 function syncFusionVisibility() {
-  const multi = enabledSourceKeys().length > 1;
-  const fusable = fusionApplies();
+  const multi = fusionApplies();
+  const hasS1 = fusionHasS1();
   $id('fusionGroup').classList.toggle('hidden', !multi);
-  $id('fusionNeedsS1').classList.toggle('hidden', !multi || fusable);
-  document.querySelectorAll('input[name="fusionStrategy"]').forEach(r => {
-    r.disabled = !fusable;
-    if (!fusable) r.checked = false;
+  $id('fusionNeedsS1').classList.toggle('hidden', !multi || hasS1);
+  FUSION_STRATEGIES.forEach(f => {
+    const row = document.querySelector('#fusionList .option-row[data-strategy="' + f.value + '"]');
+    if (!row) return;
+    const radio = row.querySelector('input');
+    const off = !multi || (f.needsS1 && !hasS1);
+    const hidden = f.noS1Only && hasS1;
+    row.classList.toggle('hidden', !!hidden);
+    row.classList.toggle('is-disabled', off);
+    radio.disabled = off || hidden;
+    if (radio.disabled) radio.checked = false;
   });
-  $id('fusionOutputOnly').disabled = !fusable;
-  if (!fusable) $id('fusionOutputOnly').checked = false;
+  syncFusionExtras();
+}
+
+// Opsi yang hanya bermakna kalau ada strategi fusi: backend menolak
+// fusion_output_only dan align_grid_with_dataset_id tanpa strategi.
+function syncFusionExtras() {
+  const fusing = fusionApplies() && !!selectedFusionStrategy();
+  $id('fusionOutputOnly').disabled = !fusing;
+  if (!fusing) $id('fusionOutputOnly').checked = false;
+  populateGridAlignOptions();
+  $id('fGridAlign').disabled = !fusing;
+  if (!fusing) $id('fGridAlign').value = '';
   syncToleranceVisibility();
+}
+
+// Pilihan "sejajarkan grid dengan dataset X": hanya dataset COMPLETED yang
+// sudah punya grid fusion yang dipaku (has_fusion_grid). Dataset lain belum
+// punya kisi untuk diikuti -- backend juga menolaknya (400).
+function populateGridAlignOptions() {
+  const sel = $id('fGridAlign');
+  if (!sel) return;
+  const keep = sel.value;
+  // Daftar dataset baru dimuat saat tab Datasets dibuka; wizard bisa dibuka
+  // lebih dulu, jadi muat sekali di sini lalu isi ulang pilihannya.
+  if (!state.gridAlignFetched && !(state.datasets || []).length) {
+    state.gridAlignFetched = true;
+    loadDatasetsQuiet().then(populateGridAlignOptions);
+  }
+  // Hanya acuan sekeluarga grid: kisi S1 (~10 m) dan kisi MODIS 500 m tidak
+  // pernah sefase (backend menolak 400). Listing lama tanpa kolom = "s1".
+  const family = wizardGridFamily();
+  const refs = (state.datasets || []).filter(d => d.status === 'COMPLETED' && d.has_fusion_grid &&
+    (d.fusion_grid_family || 's1') === family);
+  sel.innerHTML = '<option value="">Own grid (default)</option>' + refs.map(d =>
+    '<option value="' + d.dataset_id + '">' + escapeHTML(d.name) +
+      (d.location_label ? ' (' + escapeHTML(d.location_label) + ')' : '') + '</option>'
+  ).join('');
+  sel.value = refs.some(d => String(d.dataset_id) === keep) ? keep : '';
+  $id('gridAlignHint').textContent = refs.length
+    ? 'Uses the pixel grid of a completed dataset, extended to this location, ' +
+      'so both can be merged later without resampling.'
+    : (family === 'modis'
+      ? 'No completed MODIS+GPM dataset with a fusion grid yet. This dataset gets its own MODIS 500 m grid.'
+      : 'No completed dataset with a fusion grid yet. This dataset gets its own grid.');
+}
+
+function selectedGridAlign() {
+  const v = $id('fGridAlign').value;
+  return fusionApplies() && selectedFusionStrategy() && v ? Number(v) : null;
 }
 
 // Toleransi hanya dipakai FULL_COVERAGE. CO_OCCURRENCE dan HYBRID berjangkar
@@ -951,7 +1016,7 @@ function syncFusionVisibility() {
 // menampilkan kolomnya di sana akan menyiratkan pengaruh yang tidak ada.
 function syncToleranceVisibility() {
   $id('toleranceGroup').classList.toggle(
-    'hidden', selectedFusionStrategy() !== 'FULL_COVERAGE'
+    'hidden', selectedFusionStrategy() !== 'FULL_COVERAGE' || !fusionHasS1()
   );
 }
 
@@ -988,8 +1053,10 @@ function validateWizardStep(step) {
     return null;
   }
   if (step === 3) {
-    if (fusionApplies() && !selectedFusionStrategy()) {
-      return 'Choose a fusion strategy (required with Sentinel-1 and more than one source)';
+    if (fusionApplies() && !document.querySelector('input[name="fusionStrategy"]:checked')) {
+      return fusionHasS1()
+        ? 'Choose a fusion strategy (required with Sentinel-1 and more than one source)'
+        : 'Choose FULL COVERAGE or NO FUSION';
     }
     return null;
   }
@@ -1014,6 +1081,7 @@ function showWizardStep(step) {
   $id('wizardNext').classList.toggle('hidden', step === WIZARD_LAST_STEP);
   $id('createSubmit').classList.toggle('hidden', step !== WIZARD_LAST_STEP);
   setWizardError('');
+  if (step === 3) populateGridAlignOptions();
   if (step === WIZARD_LAST_STEP) renderWizardReview();
 }
 
@@ -1044,19 +1112,25 @@ function renderWizardReview() {
   if (!box) return;
   const region = state.regions.find(r => r.region_id === state.selectedRegionId);
   const previews = selectedPreviewOptions();
-  const multi = enabledSourceKeys().length > 1;
-  const fusable = fusionApplies();
+  const multi = fusionApplies();
+  const noFusion = !!document.querySelector('input[name="fusionStrategy"][value="NONE"]:checked');
+  const fusable = multi && !!selectedFusionStrategy();
   const unused = !multi ? 'not used (1 source)'
-    : (fusable ? 'not selected' : 'not used (needs Sentinel-1)');
+    : (noFusion ? 'no fusion' : 'not selected');
   const rows = [
     ['Location', region ? region.name : 'not selected'],
     ['Dates', ($id('fDateStart').value || '-') + ' to ' + ($id('fDateEnd').value || '-')],
     ['Sources', describeSourceSelection(collectSources())],
     ['Fusion strategy', selectedFusionStrategy() || unused],
-    ...(selectedFusionStrategy() === 'FULL_COVERAGE'
+    ...(selectedFusionStrategy() === 'FULL_COVERAGE' && fusionHasS1()
       ? [['S1 tolerance', selectedTolerance() + ' days']] : []),
+    ...(selectedFusionStrategy() && !fusionHasS1()
+      ? [['Fusion grid', 'MODIS 500 m (no Sentinel-1)']] : []),
     ...(fusable && $id('fusionOutputOnly').checked
       ? [['Storage', 'fusion output only (per-satellite files deleted)']] : []),
+    ...(selectedGridAlign()
+      ? [['Grid', 'aligned with ' + (($id('fGridAlign').selectedOptions[0] || {}).textContent || ('dataset ' + selectedGridAlign()))]]
+      : []),
     ['Preview', previews.length ? previews.join(', ') : 'none'],
   ];
   box.innerHTML = rows.map(r =>
@@ -1148,7 +1222,8 @@ function applyLastConfig(cfg) {
   syncWizardSources();
   if (cfg.fusion_strategy && fusionApplies()) {
     const radio = document.querySelector('input[name="fusionStrategy"][value="' + cfg.fusion_strategy + '"]');
-    if (radio) radio.checked = true;
+    if (radio && !radio.disabled) radio.checked = true;
+    syncFusionExtras();
   }
   const previews = cfg.preview_options || [];
   document.querySelectorAll('.preview-check').forEach(c => { c.checked = previews.indexOf(c.value) !== -1; });
@@ -1201,12 +1276,13 @@ $id('masterAll').addEventListener('change', (e) => {
 
 $id('previewOptions').addEventListener('change', renderWizardReview);
 $id('fusionList').addEventListener('change', () => {
-  syncToleranceVisibility();
+  syncFusionExtras();
   renderWizardReview();
   setWizardError('');
 });
 $id('fusionOutputOnly').addEventListener('change', renderWizardReview);
 $id('s1Tolerance').addEventListener('change', renderWizardReview);
+$id('fGridAlign').addEventListener('change', renderWizardReview);
 $id('fDateStart').addEventListener('change', renderWizardReview);
 $id('fDateEnd').addEventListener('change', renderWizardReview);
 
@@ -1295,9 +1371,10 @@ $id('createForm').addEventListener('submit', async (e) => {
     // Keduanya hanya bermakna kalau ada fusi: backend menolak
     // fusion_output_only tanpa strategi, karena tanpa stack HDF5 menghapus
     // artefak per-satelit tidak menyisakan output apa pun.
-    fusion_output_only: fusionApplies() && $id('fusionOutputOnly').checked,
-    s1_match_tolerance_days: selectedFusionStrategy() === 'FULL_COVERAGE'
+    fusion_output_only: fusionApplies() && !!selectedFusionStrategy() && $id('fusionOutputOnly').checked,
+    s1_match_tolerance_days: selectedFusionStrategy() === 'FULL_COVERAGE' && fusionHasS1()
       ? selectedTolerance() : null,
+    align_grid_with_dataset_id: selectedGridAlign(),
     preview_options: previewOptions,
     quality_settings: Object.keys(qs).length ? qs : null,
     // Sakelar tahap pipeline, bukan ambang mutu data: tanpa satu pun opsi
@@ -1445,7 +1522,12 @@ function perSourceStatsHTML(ds) {
 // output -- berapa berkas HDF5 dan dari tanggal mana (DOCS/PIPELINE.md).
 function fusionLabelHTML(ds) {
   if (!ds.fusion_strategy) return '';
-  const extra = ds.fusion_output_only ? ' &middot; fusion output only' : '';
+  let extra = ds.fusion_output_only ? ' &middot; fusion output only' : '';
+  if (ds.grid_aligned_with) {
+    const ref = (state.datasets || []).find(d => d.dataset_id === ds.grid_aligned_with);
+    extra += ' &middot; grid aligned with ' +
+      escapeHTML(ref ? ref.name : 'dataset ' + ds.grid_aligned_with);
+  }
   return '<div class="card-fusion">Fusion Strategy: <strong>'
     + escapeHTML(ds.fusion_strategy) + '</strong>' + extra + '</div>';
 }
@@ -2787,9 +2869,11 @@ const PREVIEW_KIND_LABELS = {
 // akan pernah datang kalau sebabnya checkbox yang dimatikan.
 function renderPreviewEmpty(id) {
   const ds = state.datasets.find(d => d.dataset_id === id);
-  // COG/FUSED, plus nama pra-D14 untuk dataset lama.
-  const reachesCog = ds && ds.required_tiers &&
-    ['COG', 'FUSED', 'GOLD', 'FUSION'].some(t => ds.required_tiers.includes(t));
+  // COG/FUSED, plus nama pra-D14 untuk dataset lama. Dataset RAW-only
+  // berfusi (D38) memegang FUSED tanpa COG: preview level RAW-nya dirender
+  // dari ALIGNED bersama stack fusi.
+  const reachesCog = ds && (!!ds.fusion_strategy || (ds.required_tiers &&
+    ['COG', 'FUSED', 'GOLD', 'FUSION'].some(t => ds.required_tiers.includes(t))));
 
   let msg;
   if (ds && ds.generate_preview === false) {
@@ -2797,12 +2881,13 @@ function renderPreviewEmpty(id) {
           'to generate them, or re-run the render via the CLI ' +
           'python -m etl.module10_generate_preview.';
   } else if (!reachesCog) {
-    msg = 'Previews are rendered from the COG tier, but this dataset stops before COG. ' +
-          'Choose the COG or FUSED tier to get them.';
+    msg = 'Previews are rendered from the COG tier or together with the fusion stack, and this ' +
+          'dataset has neither. Choose PROCESSED for a source or pick a fusion strategy to get them.';
   } else {
     msg = 'No previews for this dataset yet. Previews are generated automatically after the ' +
-          'COG stage finishes; datasets created before this feature existed can be re-rendered ' +
-          'via the CLI python -m etl.module10_generate_preview.';
+          'COG stage (or, for RAW-only datasets, the fusion stage) finishes; datasets created ' +
+          'before this feature existed can be re-rendered via the CLI ' +
+          'python -m etl.module10_generate_preview.';
   }
 
   return '<div class="struct-title preview-title">' +
@@ -3349,9 +3434,11 @@ async function loadTierFiles(id, tier, source) {
 // adalah peneliti, bukan kode. Jadi panel ini hanya muncul dan menunggu;
 // tidak ada jalur yang menggabungkan tanpa user menekan tombolnya.
 //
-// Hanya tanggal yang MEMANG BISA digabung yang ditampilkan di sini. Kandidat
-// yang terhalang (grid tidak sejajar, dsb.) disaring keluar -- panel ini
-// adalah daftar aksi yang bisa diambil, bukan laporan status tiap tanggal.
+// Kandidat yang bisa digabung tampil dengan tombolnya; kandidat yang TERHALANG
+// (grid tidak sejajar, lapisan/strategi beda) ikut tampil di bawahnya beserta
+// alasannya, tanpa tombol. Dulu yang terhalang disaring keluar, dan satu
+// dataset yang tidak cocok cukup untuk membuat seluruh panel hilang tanpa
+// penjelasan.
 // ---------------------------------------------------------------------------
 
 async function renderMergePanel() {
@@ -3366,18 +3453,19 @@ async function renderMergePanel() {
     return;
   }
 
-  const mergeableCandidates = (data.candidates || []).filter(c => c.mergeable);
+  const allCandidates = data.candidates || [];
+  const mergeableCandidates = allCandidates.filter(c => c.mergeable);
+  const blockedCandidates = allCandidates.filter(c => !c.mergeable);
 
-  if (mergeableCandidates.length === 0) {
-    // Tidak ada yang bisa digabung adalah keadaan normal (dataset tunggal,
-    // strip yang fusion-nya belum jadi, atau semuanya terhalang) -- jangan
-    // ributkan.
+  if (allCandidates.length === 0) {
+    // Tidak ada tanggal yang dipunyai >1 dataset adalah keadaan normal
+    // (dataset tunggal, strip yang fusion-nya belum jadi) -- jangan ributkan.
     box.classList.add('hidden');
     box.innerHTML = '';
     return;
   }
 
-  const rows = mergeableCandidates.map(c => {
+  const rows = mergeableCandidates.concat(blockedCandidates).map(c => {
     const names = c.dataset_names.map(escapeHTML).join(' + ');
     const shape = c.output_shape[0] && c.output_shape[1]
       ? c.output_shape[1].toLocaleString('en-US') + ' x ' +
@@ -3388,7 +3476,9 @@ async function renderMergePanel() {
     // (D33). Pengunjung tanpa login hanya melihat daftarnya.
     const admin = Auth.isAdmin();
     let action;
-    if (!signedIn()) {
+    if (!c.mergeable) {
+      action = '<span class="merge-blocked-tag">Cannot merge</span>';
+    } else if (!signedIn()) {
       action = c.already_merged
         ? '<span class="merge-done">Already merged · ' + humanBytes(c.output_size_bytes || 0) + '</span>'
         : '<span class="merge-done">Sign in to merge</span>';
@@ -3420,6 +3510,9 @@ async function renderMergePanel() {
     }
 
     const notes = [];
+    if (!c.mergeable && c.blocked_reason) {
+      notes.push('<p class="merge-blocked">' + escapeHTML(c.blocked_reason) + '</p>');
+    }
     (c.warnings || []).forEach(w => {
       notes.push('<p class="merge-warn">' + escapeHTML(w) + '</p>');
     });
@@ -3437,7 +3530,7 @@ async function renderMergePanel() {
     ).join('');
 
     return (
-      '<div class="merge-row">' +
+      '<div class="merge-row' + (c.mergeable ? '' : ' merge-row-blocked') + '">' +
         '<div class="merge-row-main">' +
           '<div class="merge-date">' + escapeHTML(formatDateKey(c.date)) + '</div>' +
           '<div class="merge-sources">' + names + '</div>' +
@@ -3460,7 +3553,9 @@ async function renderMergePanel() {
     '<div class="merge-head">' +
       '<h4>Merge Datasets</h4>' +
       '<span class="merge-sub">' + mergeableCandidates.length +
-        ' date(s) ready to merge</span>' +
+        ' date(s) ready to merge' +
+        (blockedCandidates.length ? ' · ' + blockedCandidates.length + ' blocked' : '') +
+        '</span>' +
       '<button type="button" class="card-collapse-btn' + (collapsed ? ' collapsed' : '') +
         '" data-action="toggle-merge" title="' + (collapsed ? 'Expand panel' : 'Collapse panel') +
         '" aria-label="' + (collapsed ? 'Expand panel' : 'Collapse panel') + '"><span class="chevron"></span></button>' +

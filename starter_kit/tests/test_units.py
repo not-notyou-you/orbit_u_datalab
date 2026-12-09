@@ -318,3 +318,89 @@ def test_px_quality_warnings():
     assert "ROC-AUC <= 0.5" in w and "Persistence" not in w
     main.loc["Random Forest"] = [0.5, np.nan, 0.9]
     assert quality_warnings(main, sub) == []
+
+
+def test_ts_warnings_climatology_constant_and_wetter_test():
+    from orbitkit.ts.evaluate import quality_warnings
+    table = pd.DataFrame({"model": ["Monthly climatology", "1D-CNN"], "kind": ["baseline", "model"],
+                          "MAE": [15.0, 15.4], "R2": [0.1, 0.1], "Skill_MAE": [0.0, 0.2]})
+    pos = np.arange(6)
+    y = np.array([0.0, 3.0, 19.0, 0.4, 87.0, 71.0])
+
+    def pred(p):
+        return {"pred": pd.DataFrame({"pos": pos, "split": "test", "date": pos, "track": "x", "y_true": y,
+                                      "y_pred": p}), "info": {}}
+    R = {"Monthly climatology": pred(np.full(6, 0.3)), "1D-CNN": pred(np.zeros(6))}
+    w = " ".join(quality_warnings(table, R, np.r_[np.zeros(50), 0.5, 1.0]))
+    assert "monthly climatology" in w and "1D-CNN (15.40)" in w
+    assert "almost constant" in w and "1D-CNN" in w
+    assert "much wetter" in w and "data limit" in w
+    table.loc[1, "MAE"] = 9.0
+    R["1D-CNN"] = pred(y * 0.8)
+    assert quality_warnings(table, R, y) == []
+
+
+def test_fit_scenes_prefer_scenes_with_water():
+    from orbitkit.px.data import PXData
+
+    class Stub:
+        train_k = [0, 1, 2, 3, 4, 5]
+
+        def target(self, k):
+            yv = np.zeros(10, bool)
+            if k in (3, 5):
+                yv[:2] = True
+            return yv, np.ones(10, bool)
+    assert PXData.fit_scenes(Stub(), 2) == [3, 5]
+    Stub.target = lambda self, k: (np.zeros(10, bool), np.ones(10, bool))
+    assert len(PXData.fit_scenes(Stub(), 2)) == 2          # all dry: fall back to spread scenes
+    assert "no water" in stats.fit_verdict(float("nan"), 0.4, 0.3)
+
+
+# --------------------------------------------------------------------------- data quality (uji pengguna)
+
+def test_suspicious_scenes_flags_all_water_outliers():
+    from orbitkit import qc
+    share = np.array([0.02, 0.05, 1.00, 0.03, 0.93, 0.04, np.nan])
+    nvalid = np.array([5000, 5200, 529, 4800, 1403, 5100, 0])
+    flag = qc.suspicious(share, nvalid)
+    assert flag.tolist() == [False, False, True, False, True, False, False]
+    # an AOI that is mostly lake: high shares are normal, nothing flagged
+    assert not qc.suspicious(np.array([0.85, 0.9, 0.95, 0.88]), np.ones(4) * 100).any()
+    assert "100% water" in qc.describe(["2026-10-29"], [1.0], [0.07])
+    assert "drop" in qc.action_text("warn")
+
+
+def test_landmask_separates_sea_from_never_observed(tmp_path):
+    import rasterio
+    from affine import Affine
+    g = AnalysisGrid(ref_shape=(10, 10), ref_transform=(0.01, 0, 106.0, 0, -0.01, -6.0), crs="EPSG:4326", step=1)
+    d = np.full((10, 10), 500.0, np.float32)
+    d[:, :2] = -100.0                       # two columns of sea
+    p = tmp_path / "land_distance.tif"
+    with rasterio.open(p, "w", driver="GTiff", height=10, width=10, count=1, dtype="float32", crs="EPSG:4326",
+                       transform=Affine(0.01, 0, 106.0, 0, -0.01, -6.0), nodata=-32768) as dst:
+        dst.write(d, 1)
+    valid = np.zeros((10, 10), bool)
+    valid[:5] = True                        # only the top half was ever observed
+    lm = landmask.build(g, str(p), valid_any=valid)
+    assert lm.sea[:, :2].all() and not lm.sea[:, 2:].any()
+    assert lm.unobserved.sum() == 5 * 8     # land never observed is not sea
+    assert lm.land.sum() == 5 * 8
+    assert "80.0% of the grid is land" in lm.note and "never observed" in lm.note
+    fb = landmask.build(g, None, valid_any=valid, fallback="none")
+    assert not fb.sea.any() and fb.unobserved.sum() == 50 and "never observed" in fb.note
+
+
+def test_conclusions_qualify_persistence_win_when_models_are_useless():
+    from orbitkit.ts import evaluate as ev
+    table = pd.DataFrame({"model": ["Persistence", "Monthly climatology", "RF"],
+                          "kind": ["baseline", "baseline", "trained"],
+                          "MAE": [2.0, 1.0, 1.5], "R2": [-0.5, -0.1, -0.2], "Skill_MAE": [0.0, np.nan, 0.25]})
+    val = pd.DataFrame({"model": ["RF"], "MAE": [1.0]})
+    out = ev.conclusions(table, None, val)
+    assert any(x.startswith("WARNING") for x in out)
+    assert not any(x.startswith("Better than persistence") for x in out)
+    assert any("read this with the warnings above" in x for x in out)
+    good = table.assign(R2=[0.1, 0.2, 0.6], MAE=[2.0, 1.8, 1.0])
+    assert any(x.startswith("Better than persistence on test: RF") for x in ev.conclusions(good, None, val))

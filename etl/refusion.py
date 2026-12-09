@@ -139,7 +139,12 @@ def build_job_context(db, job_id: int):
         raise ValueError(f"dataset_id={dataset_id} not found")
 
     plan = load_processing_plan(db, dataset_id)
-    required_tiers = dataset["required_tiers"]
+    from etl.dataset_manager import required_tiers_for_run
+
+    # Sama dengan _run_dataset_job: dataset RAW-only pra-D38 tidak memuat FUSED.
+    required_tiers = required_tiers_for_run(
+        dataset["required_tiers"], plan, dataset.get("fusion_strategy")
+    )
     skip_stages = compute_skip_stages(required_tiers)
     s1_plan = plan.get(S1_SOURCE_NAME)
     if s1_plan is not None:

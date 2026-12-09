@@ -310,17 +310,26 @@ def plot_curves(results: dict):
 
 # =========================================================================== conclusions
 
-def quality_warnings(table: pd.DataFrame) -> list[str]:
+def quality_warnings(table: pd.DataFrame, results: dict | None = None, train_y=None,
+                     split: str = "test") -> list[str]:
     """Warnings for test scores that mean a model is not useful.
 
     R2 < 0: the model's errors are larger than those of predicting the mean of
     the test dates. Skill <= 0: it is no better than persistence (repeating the
     last observation). Baselines are checked for R2 only (persistence has skill 0
-    by definition).
+    by definition). A trained model whose MAE is not below the monthly
+    climatology has learnt nothing beyond the season.
+
+    With ``results`` the predictions are checked too: a trained model whose
+    predictions barely move (SD < 5% of the observed SD) is flagged as constant.
+    With ``train_y`` (observed km2 on the training dates) a test period much
+    wetter than the training period is reported, since that, not a broken model,
+    is then the usual reason why every model predicts too little.
     """
     out = []
     if table is None or not len(table):
         return out
+    trained = table[table["kind"] != "baseline"] if "kind" in table else table.iloc[0:0]
     r2 = table.set_index("model")["R2"].astype(float) if "R2" in table else pd.Series(dtype=float)
     neg = [f"{m} ({v:.2f})" for m, v in r2.items() if np.isfinite(v) and v < 0]
     if len(neg) and len(neg) == int(np.isfinite(r2).sum()):
@@ -338,22 +347,53 @@ def quality_warnings(table: pd.DataFrame) -> list[str]:
         elif bad:
             out.append("WARNING: skill vs persistence <= 0 (no better than repeating the last observation): "
                        + ", ".join(bad) + ".")
+    clim = table.loc[table["model"] == "Monthly climatology", "MAE"] if "MAE" in table else pd.Series(dtype=float)
+    if len(clim) and len(trained) and np.isfinite(float(clim.iloc[0])):
+        c = float(clim.iloc[0])
+        worse = [f"{m} ({v:.2f})" for m, v in zip(trained["model"], trained["MAE"].astype(float))
+                 if np.isfinite(v) and v >= c]
+        if len(worse) == len(trained):
+            out.append(f"WARNING: no trained model beats the monthly climatology (MAE {c:.2f} km2): "
+                       + ", ".join(worse) + ". The models add nothing to the seasonal average.")
+    if results is not None and len(trained):
+        try:
+            a = aligned(results, split)
+        except Exception:
+            a = None
+        if a is not None and len(a) > 2:
+            sd_true = float(np.std(a["y_true"]))
+            flat = [m for m in trained["model"] if m in a and sd_true > 0 and float(np.std(a[m])) < 0.05 * sd_true]
+            if flat:
+                out.append("WARNING: predictions are almost constant (they barely change from date to date): "
+                           + ", ".join(flat) + ". The model has not learnt a link between the inputs and the "
+                           "flooded area.")
+            if train_y is not None and len(train_y):
+                ty = np.asarray(train_y, float)
+                ty = ty[np.isfinite(ty)]
+                mu_tr, sd_tr, mu_te = float(np.mean(ty)), float(np.std(ty)), float(np.mean(a["y_true"]))
+                if len(ty) and mu_te > mu_tr + 2 * sd_tr and mu_te > 2 * mu_tr:
+                    out.append(f"WARNING: the {split} dates are much wetter than the training dates (mean flooded "
+                               f"area {mu_te:.2f} km2 against {mu_tr:.2f} km2 in training). The models only saw the "
+                               "dry level, so they predict too little; this is a data limit, not a broken model.")
     if out:
-        out.append("Do not use these forecasts for decisions. A longer date range (more training dates) is the "
-                   "usual remedy; on a short series this result is expected, not a bug.")
+        out.append("Do not use these forecasts for decisions. A longer date range (more training dates, ideally a "
+                   "full year with both seasons) is the usual remedy; on a short series this result is expected, "
+                   "not a bug.")
     return out
 
 
 def print_warnings(lines: list[str]) -> None:
     if not lines:
-        print("No warnings: at least one model beats the mean (R2 > 0) and persistence (skill > 0) on test.")
+        print("No warnings: at least one model beats the mean (R2 > 0), persistence (skill > 0) and the monthly "
+              "climatology on test.")
     for line in lines:
         print(line)
 
 
-def conclusions(table: pd.DataFrame, dm: pd.DataFrame, val_table: pd.DataFrame) -> list[str]:
+def conclusions(table: pd.DataFrame, dm: pd.DataFrame, val_table: pd.DataFrame, results: dict | None = None,
+                train_y=None) -> list[str]:
     """Plain statements generated from the numbers, including when a baseline wins."""
-    out = list(quality_warnings(table))
+    out = list(quality_warnings(table, results, train_y))
     best_val = val_table.sort_values("MAE").iloc[0]["model"]
     best_test = table.sort_values("MAE").iloc[0]
     out.append(f"Lowest validation MAE: {best_val} (this is the model to choose; the test set is only for reporting).")
@@ -361,7 +401,11 @@ def conclusions(table: pd.DataFrame, dm: pd.DataFrame, val_table: pd.DataFrame) 
     if "Skill_MAE" in table:
         beat = table[(table["kind"] != "baseline") & (table["Skill_MAE"] > 0)]["model"].tolist()
         lost = table[(table["kind"] != "baseline") & (table["Skill_MAE"] <= 0)]["model"].tolist()
-        if beat:
+        if beat and any(w.startswith("WARNING") for w in out):
+            out.append("Skill above persistence on test for " + ", ".join(beat) + ", but read this with the "
+                       "warnings above: beating persistence does not make a model useful when it is worse than "
+                       "the mean of the test dates (R2 < 0) or than the monthly climatology.")
+        elif beat:
             out.append("Better than persistence on test: " + ", ".join(beat) + ".")
         if lost:
             out.append("Not better than persistence on test: " + ", ".join(lost)

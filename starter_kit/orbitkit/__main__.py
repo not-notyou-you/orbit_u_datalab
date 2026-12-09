@@ -16,7 +16,7 @@ from pathlib import Path
 
 from . import KIT_NAME, __version__
 from . import config as _config
-from .grid import auto_step
+from .grid import analysis_grid
 from .profile import build_profile
 from .rules import KIT_ROOT, closure, evaluate_all, installed, load_manifest
 from .runtime import estimate
@@ -61,6 +61,11 @@ def report(prof, manifest, mode: str = "quick", folder=None, json_path=None) -> 
         if s:
             _w()
             _w(f"Layers in {s.id}: {', '.join(s.layers)}")
+            if s.observed_share is not None:
+                _w(f"Observed area: {s.observed_share:.1%} of the grid has a valid MODIS FLOOD value on at least "
+                   f"one date" + ("" if s.observed_share >= 0.9 else "; the rest was never observed (not sea)"))
+            if s.suspicious:
+                _w(f"Suspicious MODIS FLOOD scenes: {len(s.suspicious)} (see Notes)")
             if s.label_sources:
                 from .labels import choose_source_why
                 src, why = choose_source_why("auto", s.label_sources, s.n_obs)
@@ -82,14 +87,14 @@ def report(prof, manifest, mode: str = "quick", folder=None, json_path=None) -> 
     _w()
     _w("Components")
     s = prof.series_by_id()
+    g = analysis_grid(s.grid, prof.reference.get("land_distance"), mode)[0] if s else None
     rows = []
     for cid, v in prof.components.items():
         c = manifest["components"][cid]
         est = ""
-        if s and s.grid.get("shape") and v["ok"]:
+        if g is not None and v["ok"]:
             n = max(s.n_obs.values()) if s.n_obs else 0
-            st = auto_step(tuple(s.grid["shape"]), mode)
-            e = estimate(cid, n, s.grid["shape"], st, mode)
+            e = estimate(cid, n, list(g.ref_shape), g.step, mode)
             est = f"~{e['minutes']:g} min, {e['ram_gb']:g} GB"
         status = "can run" if v["ok"] else "cannot run"
         rows.append([cid, c["title"], status, "yes" if v["installed"] else "no", est])
@@ -141,9 +146,10 @@ def cmd_init(args) -> int:
             from .labels import choose_source_why
             src, why = choose_source_why("auto", s.label_sources, s.n_obs)
             explain["label.source"] = f"auto would use {src}: {why}"
-        if s.grid.get("shape"):
-            st = auto_step(tuple(s.grid["shape"]), args.mode)
-            explain["grid.step"] = f"auto would use {st} for the {s.grid['shape'][0]} x {s.grid['shape'][1]} grid"
+        g, origin, st = analysis_grid(s.grid, prof.reference.get("land_distance"), args.mode)
+        if g is not None:
+            explain["grid.step"] = (f"auto would use {st} for the {g.ref_shape[0]} x {g.ref_shape[1]} "
+                                    f"reference grid ({origin})")
         if s.tracks:
             explain["filter.drop_tracks"] = "tracks: " + ", ".join(
                 f"{t['track']} ({t['n']} dates, median coverage {t['median_coverage']:.0%})" for t in s.tracks)

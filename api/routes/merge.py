@@ -222,9 +222,12 @@ def list_merge_candidates(db: DatabaseClient = Depends(get_db)) -> dict:
     for c in result["candidates"]:
         existing = _merged_path(c["date"])
         c["output_name"] = existing.name
-        c["already_merged"] = existing.exists()
-        c["output_size_bytes"] = existing.stat().st_size if existing.exists() else None
-        c["preview_images"] = _preview_images(c["date"]) if existing.exists() else []
+        # Kandidat terhalang tidak punya hasil gabungan sendiri: berkas tanggal
+        # itu (kalau ada) milik kelompok lain yang bisa digabung.
+        done = c["mergeable"] and existing.exists()
+        c["already_merged"] = done
+        c["output_size_bytes"] = existing.stat().st_size if done else None
+        c["preview_images"] = _preview_images(c["date"]) if done else []
 
     result["explanation"] = (
         "Merging only stitches, it does not resample: strips whose grids "
@@ -276,10 +279,13 @@ def _run_merge(db: DatabaseClient, date_key: str, dataset_ids: list, overwrite: 
         raise HTTPException(404, f"Dataset not found: {unknown}")
 
     wanted = [d for d in datasets if d["dataset_id"] in set(dataset_ids)]
-    stacks = [
+    # Satu stack per dataset (PROCESSED didahulukan): dataset menulis stack RAW
+    # dan PROCESSED untuk tanggal yang sama, dan keduanya tidak boleh ikut
+    # digabung bersamaan.
+    stacks = dm.one_per_dataset([
         s for s in dm.collect_stacks(wanted)
         if s.date_key == date_key and s.dataset_id in set(dataset_ids)
-    ]
+    ])
     if len(stacks) < 2:
         raise HTTPException(
             400,

@@ -290,12 +290,12 @@ live_areas ··· live_scenes ··· live_events       # area_id / dataset_id ar
 | bbox | GEOMETRY(Polygon, 4326) | AOI as WGS84 polygon |
 | bbox_wkt | TEXT NOT NULL | Same AOI as WKT — one bbox column, not one per row, is why AOI splits (D16 in DECISIONS.md) create N sibling datasets rather than N rows on one dataset |
 | date_start / date_end | DATE | |
-| required_tiers | TEXT[] | Derived internally from source configs, not user input |
+| required_tiers | TEXT[] | Derived internally from source configs, not user input. `FUSED` is added whenever `fusion_strategy` is set, also when every source is RAW (`[RAW, ALIGNED, FUSED]`, D38) |
 | ★ fusion_strategy | VARCHAR(20) | `CO_OCCURRENCE`, `FULL_COVERAGE`, `HYBRID`, or NULL (single source) — CHECK constraint enforces the allowed values |
 | ★ preview_options | TEXT[] | `{'GRAYSCALE','COLORED','COMPOSITE'}` or empty (empty means "no previews", not "unspecified" — migration 018) |
 | ★ fusion_output_only | BOOLEAN DEFAULT FALSE | Keep only FUSED output; per-source artifacts are deleted **after** each date's stack is written (still built, not skipped) |
 | ★ s1_match_tolerance_days | SMALLINT DEFAULT 2 | FULL_COVERAGE only — how far a borrowed S1 scene may be from the target date |
-| ★ fusion_grid | JSONB | `{transform, width, height, crs, source_product_id, pinned_at}`, pinned once on first fusion and read thereafter so the grid can't drift when raster availability changes (migration 024, DECISIONS.md D16/D19) |
+| ★ fusion_grid | JSONB | `{transform, width, height, crs, origin, family, pinned_at}`, pinned once on first fusion and read thereafter so the grid can't drift when raster availability changes (migration 024, DECISIONS.md D16/D19). `family` is `"s1"` (S1 raster resolution) or `"modis"` (MODIS 500 m lattice for datasets without S1, `origin = "modis"`, D37); grids pinned before D37 have no `family` and count as `"s1"`. Can also be set at creation by `align_grid_with_dataset_id` (D36): then `origin = "aligned_to_dataset:<id>"`, `aligned_with_dataset_id` is added and `family` is copied from the reference (same family required) |
 | quality_settings | JSONB DEFAULT `{}` | `min_cloud_cover`, `min_quality_score`, `resolution_m`, `orbit_direction` (`ASCENDING`/`DESCENDING`/absent = both — read by the orchestrator after S1 discovery) |
 | dataset_kind | VARCHAR(10) DEFAULT `STANDARD` | `STANDARD`, `LIVE` (legacy single live dataset, D23) or `LIVE_AREA` (one per Live Area, migration 025) — CHECK `chk_dataset_kind` |
 | status | VARCHAR(20) DEFAULT `DRAFT` | `DRAFT`, `QUEUED`, `PROCESSING`, `COMPLETED`, `FAILED`, `PAUSED`, `CANCELLED` |
@@ -312,7 +312,7 @@ Note: `selected_satellites` and `processing_level` are NOT on this table — the
 
 **Constraint**: `fusion_strategy` must be NULL when only 1 source is configured (enforced in `create_dataset_with_sources()`, not a CHECK — the source count lives in a different table).
 
-**AOI splits share a fusion_grid, not a table row.** When one AOI is too large and gets split into adjacent bbox strips (DECISIONS.md D16 — the JAWA dataset became 4 sibling datasets), each sibling is a full row in this table with its own `bbox_wkt`. Pinning them to the *same* `fusion_grid` value is what makes their pixel grids line up well enough to be stitched later by `etl/dataset_merge.py` (DECISIONS.md D19) — nothing in the schema enforces this automatically; it has to be arranged before the first fusion run on any of the siblings.
+**AOI splits share a fusion_grid, not a table row.** When one AOI is too large and gets split into adjacent bbox strips (DECISIONS.md D16 — the JAWA dataset became 4 sibling datasets), each sibling is a full row in this table with its own `bbox_wkt`. Pinning them to the *same* grid lattice is what makes their pixel grids line up well enough to be stitched later by `etl/dataset_merge.py` (DECISIONS.md D19). Nothing in the schema enforces it; it is arranged at creation with the wizard option "Align grid with dataset" (`align_grid_with_dataset_id`, D36), which stores a grid on the reference lattice extended to the sibling's own AOI.
 
 #### ★ dataset_source_config — Per-satellite processing configuration
 
@@ -543,6 +543,8 @@ Canonical names per DOCS/DECISIONS.md D14 — named for the **contract** the art
 | COG (3) | GOLD | Cloud-Optimized GeoTIFF, production-ready | GOLD_EXPORT stage | COG with overviews | COG with overviews | COG with overviews |
 | PREVIEW (outside rank) | PREVIEW | PNG visualizations for human inspection | PREVIEW stage | Grayscale/Colored/Composite per processing level | Grayscale/Colored per processing level | Typically not created (coarse res) |
 | FUSED (4) | FUSION | HDF5 multi-source stacks, ML-ready | FUSION stage | Multi-source per processing level | Multi-source per processing level | Multi-source per processing level |
+
+FUSED does not require COG: an all-RAW dataset with a fusion strategy fuses its ALIGNED rasters into a RAW-level stack (D38). Its rank 4 opens PREVIEW (level RAW) and FUSION only; the PROCESSED stages stay off through the per-source plan (`SourcePlan.s1_skip_stages()`, `SourcePlan.targets()`).
 
 **Mapping to folder structure**: `data/datasets/{id}_{slug}/{source}/{RAW|PROCESSED}/`
 (full tree and rationale in DOCS/PIPELINE.md "On-disk layout"). Tier is **not** a

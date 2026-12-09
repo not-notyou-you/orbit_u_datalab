@@ -21,7 +21,7 @@ from etl import folder_manager as fm
 from etl.location_resolver import resolve_location, resolve_region_id
 
 from etl import tier_names as tn
-from etl.fusion_strategies import FULL_COVERAGE, HYBRID
+from etl.fusion_strategies import FULL_COVERAGE, HYBRID, grid_family
 from etl.job_lock import LOCK_DIRNAME as JOB_LOCK_DIRNAME
 from etl.job_lock import JobLock
 
@@ -43,6 +43,11 @@ logger = logging.getLogger(__name__)
 # COG_EXPORT: dataset yang berhenti di rank 2 melewatinya, dataset yang sampai
 # COG atau FUSED menjalankannya. Karena PREVIEW (3) <= FUSED (4), FUSED tidak
 # pernah jalan tanpa PREVIEW ikut jalan.
+# Dataset RAW-only berfusi (D38) memegang RAW+ALIGNED+FUSED: peringkat
+# tertingginya 4, jadi compute_skip_stages tidak melewati apa pun. Tahap
+# PROCESSED tetap tidak jalan karena dipangkas per sumber (S1 lewat
+# SourcePlan.s1_skip_stages(), MODIS/GPM lewat SourcePlan.targets()), dan
+# PREVIEW-nya merender level RAW dari ALIGNED.
 STAGE_TIER_INDEX = {
     "DOWNLOAD": 0,
     "CROP": 1,
@@ -182,6 +187,31 @@ def compute_skip_stages(required_tiers: list[str]) -> set[str]:
     return {stage for stage, r in STAGE_TIER_INDEX.items() if r > max_rank}
 
 
+def required_tiers_for_run(required_tiers: list[str], plan, fusion_strategy) -> list[str]:
+    """`required_tiers` yang dipakai sebuah run, dengan FUSED ditambahkan
+    untuk dataset RAW-only yang memilih strategi fusi (D38).
+
+    Sebelum D38, derive_required_tiers hanya menambah FUSED bila ada sumber
+    PROCESSED, jadi dataset RAW-only yang sudah tersimpan (mis. MODIS+GPM RAW
+    dengan FULL_COVERAGE) memegang required_tiers tanpa FUSED. Tanpa koreksi
+    ini job ulang/resume dataset itu tetap melewati FUSION. Kolomnya sengaja
+    tidak ditulis ulang: koreksi cukup di memori run.
+
+    Dibatasi ke dataset yang SEMUA sumbernya RAW, yaitu persis kasus yang
+    dikecualikan aturan lama. Dataset dengan sumber PROCESSED yang tidak
+    memuat FUSED tidak disentuh (Daerah Live sengaja menyimpan ["COG"]).
+    """
+    tiers = list(required_tiers or [])
+    if plan is None or not plan.fusion_eligible(fusion_strategy):
+        return tiers
+    if any(p.has_processed for p in plan.sources.values()):
+        return tiers
+    fused_rank = tn.rank(tn.FUSED)
+    if not any(tn.rank(t) == fused_rank for t in tiers):
+        tiers.append(tn.FUSED)
+    return tiers
+
+
 def compute_tiers_to_delete(produced_tiers: list[str], required_tiers: list[str]) -> set[str]:
     """Tier yang dihasilkan tapi tidak diminta.
 
@@ -218,8 +248,14 @@ class DatasetManager:
         quality_settings: dict | None = None,
         generate_preview: bool = True,
         created_by: int | None = None,
+        align_grid_with_dataset_id: int | None = None,
     ) -> dict:
         """Buat dataset + job pertamanya.
+
+        `align_grid_with_dataset_id` = dataset COMPLETED yang kisi fusion-nya
+        diikuti (opsi wizard "sejajarkan grid"): fusion_grid dataset baru
+        langsung dipaku ke kisi itu, diperluas ke AOI baru, supaya stack kedua
+        dataset bisa digabung (/api/merge) tanpa mengisi database manual.
 
         `created_by` = users.user_id pembuatnya (api/auth.py); None untuk
         pemanggil non-browser (CLI, API key layanan).
@@ -243,6 +279,16 @@ class DatasetManager:
             bbox_wkt, region_id, location_label = resolve_location(self._db, location)
         else:
             raise ValueError("No location selected: provide region_id or location")
+
+        aligned_grid = None
+        if align_grid_with_dataset_id is not None:
+            # Keluarga grid dataset baru: kisi S1 kalau Sentinel-1 ikut, kisi
+            # MODIS 500 m kalau tidak (D37). Jalur `tiers` lama selalu S1.
+            has_s1 = sources is None or "SENTINEL1" in normalize_source_configs(sources)
+            aligned_grid = self._aligned_grid_for(
+                align_grid_with_dataset_id, bbox_wkt,
+                family="s1" if has_s1 else "modis",
+            )
 
         dataset_fields = dict(
             name=name,
@@ -274,6 +320,8 @@ class DatasetManager:
             if s1_match_tolerance_days is not None:
                 dataset_fields["s1_match_tolerance_days"] = s1_match_tolerance_days
             dataset_fields["preview_options"] = preview_options
+            if aligned_grid is not None:
+                dataset_fields["fusion_grid"] = aligned_grid
             dataset = self._db.create_dataset_with_sources(dataset_fields, sources)
             dataset_id = dataset.dataset_id
             normalized_tiers = list(dataset.required_tiers or [])
@@ -323,6 +371,42 @@ class DatasetManager:
             "status": status,
             "source_configs": source_configs,
         }
+
+    def _aligned_grid_for(self, ref_id: int, bbox_wkt: str, family: str = "s1") -> dict:
+        """fusion_grid dataset baru yang sejajar dengan dataset `ref_id`.
+
+        ValueError (jadi 400 di API) kalau acuannya tidak ada, belum
+        COMPLETED, belum punya grid yang dipaku, atau keluarga grid-nya beda
+        (`family`: "s1" untuk dataset ber-Sentinel-1, "modis" tanpa S1; D37).
+        """
+        from shapely import wkt as shapely_wkt
+
+        from etl.module9_fusion import aligned_fusion_grid
+
+        with self._db.session() as sess:
+            ref = sess.get(Dataset, ref_id)
+            if ref is None or ref.status == "DELETED":
+                raise ValueError(f"Dataset {ref_id} to align the grid with does not exist")
+            if ref.status != "COMPLETED":
+                raise ValueError(
+                    f"Dataset {ref_id} is {ref.status}; only a COMPLETED dataset "
+                    "can be used as the grid reference"
+                )
+            if not ref.fusion_grid:
+                raise ValueError(
+                    f"Dataset {ref_id} has no fusion grid yet (it never ran fusion)"
+                )
+            grid = dict(ref.fusion_grid)
+        ref_family = grid_family(grid)
+        if ref_family != family:
+            label = {"s1": "Sentinel-1 grid (~10 m)", "modis": "MODIS 500 m grid"}
+            raise ValueError(
+                f"Dataset {ref_id} uses the {label.get(ref_family, ref_family)}, but this "
+                f"dataset gets the {label[family]}: grids of different resolution "
+                "or origin cannot be aligned"
+            )
+        bounds = shapely_wkt.loads(bbox_wkt).bounds
+        return aligned_fusion_grid(grid, bounds, ref_id)
 
     def list_datasets(
         self,
@@ -1299,6 +1383,12 @@ class DatasetManager:
             # objek ORM-nya) untuk memutuskan penghematan disk.
             "fusion_output_only": d.fusion_output_only,
             "s1_match_tolerance_days": d.s1_match_tolerance_days,
+            # Untuk wizard ("sejajarkan grid dengan dataset X" hanya menawarkan
+            # dataset yang sudah punya grid) dan kartu dataset.
+            "has_fusion_grid": bool(d.fusion_grid),
+            "grid_aligned_with": (d.fusion_grid or {}).get("aligned_with_dataset_id"),
+            # "s1" / "modis" (D37): wizard hanya menawarkan acuan sekeluarga.
+            "fusion_grid_family": grid_family(d.fusion_grid),
             "s1_orbit_direction": (d.quality_settings or {}).get("orbit_direction"),
             "preview_options": list(d.preview_options or []),
             "created_at": d.created_at,

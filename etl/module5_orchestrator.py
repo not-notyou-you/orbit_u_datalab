@@ -50,12 +50,18 @@ from etl.dataset_manager import (
     compute_tiers_to_delete,
     get_cancel_event,
     get_pause_event,
+    required_tiers_for_run,
 )
 from etl import download_guard as dg
 from etl import folder_manager as fm
 from etl.lineage_tracker import LineageTracker
 from etl.metadata_manager import MetadataManager
-from etl.fusion_strategies import DEFAULT_S1_MATCH_TOLERANCE_DAYS, FusionPlan, plan_fusion
+from etl.fusion_strategies import (
+    DEFAULT_S1_MATCH_TOLERANCE_DAYS,
+    FULL_COVERAGE,
+    FusionPlan,
+    plan_fusion,
+)
 from etl.module1_download import (
     MIN_S1_AOI_COVERAGE,
     aoi_coverage,
@@ -166,6 +172,9 @@ class _JobContext:
     # True untuk job Live: thread worker masuk kelas prioritas rendah
     # download_guard dan pool unduhan S1-nya dibatasi satu.
     low_priority: bool = False
+    # datasets.fusion_output_only. Jalur S1 membacanya dari dict dataset di
+    # run_dataset_job; _run_aux_only (fusi tanpa S1, D37) hanya punya jc.
+    fusion_output_only: bool = False
 
 
 def _now() -> datetime:
@@ -191,7 +200,10 @@ def _raster_dims(path: str) -> tuple[int | None, int | None]:
 def _dir_size_bytes(path: Path) -> int:
     if not path.exists():
         return 0
-    return sum(f.stat().st_size for f in path.rglob("*") if f.is_file())
+    # D39: ukuran dataset = hasilnya; cache granule/scratch tidak dihitung.
+    from etl import folder_manager as _fm
+    files = [f for f in path.rglob("*") if f.is_file()]
+    return sum(f.stat().st_size for f in _fm.deliverable_files(path, files))
 
 
 def _write_dataset_metadata(
@@ -823,18 +835,48 @@ def _finalize_date(jc: _JobContext, members: list[_SceneResult]) -> None:
         _ensure_reference_layers(jc)
 
 
-def _ensure_reference_layers(jc: _JobContext) -> None:
+def _pin_reference_grid(jc: _JobContext) -> None:
+    """Paku fusion_grid untuk dataset yang tidak (atau belum) memfusikan (D39).
+
+    ensure_reference_layers hanya membangun masks/ di grid yang sudah dipaku,
+    dan dulu grid itu cuma dipaku oleh fusion — dataset RAW-only/tanpa fusi
+    (dataset 7, MODIS+GPM) tidak pernah punya masks/. Grid yang dipaku di sini
+    sama dengan yang akan dipilih fusion kelak: tanpa S1 kisi MODIS 500 m,
+    dengan S1 grid AOI pada resolusi raster S1 dataset. Dataset S1 yang belum
+    punya satu pun raster S1 tidak dipaku (konstanta AOI akan mengunci grid
+    yang mungkin keliru untuk fusi berikutnya).
+    """
+    from etl import module9_fusion as m9
+
+    if m9._load_pinned_grid(jc.db, jc.dataset_id) is not None:
+        return
+    if not jc.plan.is_configured("SENTINEL1"):
+        m9._dataset_fusion_grid(jc.db, jc.dataset_id, None, jc.bbox_tuple,
+                                family=m9.GRID_FAMILY_MODIS)
+        return
+    for tier in ("COG", "INDICES", "DESPECKLED", "ALIGNED", "GOLD", "SILVER"):
+        if m9._dataset_s1_reference_grid(jc.db, jc.dataset_id, tier) is not None:
+            m9._dataset_fusion_grid(jc.db, jc.dataset_id, tier, jc.bbox_tuple,
+                                    family=m9.GRID_FAMILY_S1)
+            return
+
+
+def _ensure_reference_layers(jc: _JobContext, pin_grid: bool = False) -> None:
     """Layer referensi masks/ dataset ini, sekali saja, tanpa pernah menggagalkan job.
 
     Bukan mata rantai lineage RAW->FUSION: dataset tanpa layer ini tetap sah
     dan lengkap. Jadi kegagalannya dicatat dan ditelan, tidak dinaikkan —
     tabel garis pantai yang belum dimuat tidak boleh menjatuhkan job yang
-    sudah berjam-jam berjalan.
+    sudah berjam-jam berjalan. `pin_grid=True` (akhir job) memaku grid lebih
+    dulu bila fusion tidak pernah melakukannya, supaya dataset tanpa fusi
+    juga mendapat masks/ (D39).
     """
     try:
         from etl import folder_manager as _fm
         from etl.reference_layers import ensure_reference_layers
 
+        if pin_grid:
+            _pin_reference_grid(jc)
         root = _fm.get_dataset_root(jc.dataset_id, jc.dataset_name)
         status = ensure_reference_layers(
             jc.db, jc.dataset_id, root, jc.bbox_tuple,
@@ -1155,6 +1197,7 @@ def _download_worker(jc: _JobContext, scenes: list[dict], download_queue: Queue)
     def _pool_init() -> None:
         dg.set_low_priority(jc.low_priority)
         dg.set_context(jc.dataset_id)
+        dg.set_cancel_event(jc.cancel_event)
         if jc.log_path:
             adopt_dataset_log_scope(jc.log_path)
 
@@ -1164,6 +1207,8 @@ def _download_worker(jc: _JobContext, scenes: list[dict], download_queue: Queue)
         try:
             if not _download_one(jc, scene_meta, download_queue):
                 stop.set()
+        except dg.DownloadCancelled:
+            stop.set()
         except Exception:
             # _download_one sudah menangani kegagalan per scene; ini hanya
             # jaring terakhir supaya satu scene tidak menggugurkan scene lain.
@@ -1172,17 +1217,22 @@ def _download_worker(jc: _JobContext, scenes: list[dict], download_queue: Queue)
                 scene_meta.get("product_identifier"), jc.job_id,
             )
 
-    with ThreadPoolExecutor(
-        max_workers=1 if jc.low_priority else S1_PARALLEL_DOWNLOADS,
-        thread_name_prefix="_download_worker",
-        initializer=_pool_init,
-    ) as pool:
-        # Diserahkan menurut urutan `scenes`; worker mengambil berikutnya
-        # begitu satu selesai. Pipeline menunggu per TANGGAL (lihat
-        # expected_pids_by_date), jadi urutan selesai tidak memengaruhi hasil.
-        for _ in pool.map(_task, scenes):
-            pass
-    download_queue.put(None)
+    try:
+        with ThreadPoolExecutor(
+            max_workers=1 if jc.low_priority else S1_PARALLEL_DOWNLOADS,
+            thread_name_prefix="_download_worker",
+            initializer=_pool_init,
+        ) as pool:
+            # Diserahkan menurut urutan `scenes`; worker mengambil berikutnya
+            # begitu satu selesai. Pipeline menunggu per TANGGAL (lihat
+            # expected_pids_by_date), jadi urutan selesai tidak memengaruhi hasil.
+            for _ in pool.map(_task, scenes):
+                pass
+    finally:
+        # Sentinel WAJIB terkirim apa pun yang terjadi: tanpa itu
+        # _pipeline_worker menunggu antrean selamanya dan job tidak pernah
+        # selesai -- termasuk setelah dibatalkan.
+        download_queue.put(None)
 
 
 def _download_one(jc: _JobContext, scene_meta: dict, download_queue: Queue) -> bool:
@@ -1233,7 +1283,7 @@ def _download_one(jc: _JobContext, scene_meta: dict, download_queue: Queue) -> b
             )
         jc.dsmgr.increment_job_counters(jc.job_id, downloaded=1)
         download_queue.put((scene_meta, result))
-    except _JobCancelled:
+    except (_JobCancelled, dg.DownloadCancelled):
         logger.info("[ORCH] download dibatalkan pid=%s job_id=%d", pid, jc.job_id)
         return False
     except Exception as exc:
@@ -1352,7 +1402,28 @@ def _flush_date(
 
 
 def _pipeline_worker(jc: _JobContext, download_queue: Queue, cleanup_queue: Queue) -> None:
-    # MODIS/GPM per scene diunduh dari thread ini (ensure_aux_inputs_for_date).
+    # MODIS/GPM per scene diunduh dari thread ini (ensure_aux_inputs_for_date),
+    # jadi event pembatalan dipasang di sini supaya unduhan granule bisa
+    # berhenti di tengah (download_guard.raise_if_cancelled).
+    dg.set_cancel_event(jc.cancel_event)
+    progress = {"sentinel_seen": False}
+    try:
+        _pipeline_loop(jc, download_queue, cleanup_queue, progress)
+    except dg.DownloadCancelled:
+        logger.info("[ORCH] job_id=%d dibatalkan di tengah unduhan aux", jc.job_id)
+    finally:
+        if not progress["sentinel_seen"]:
+            # Kuras antrean sampai sentinel: _download_worker yang masih
+            # memegang hasil scene akan tertahan selamanya di put() (antrean
+            # maxsize=3) kalau tidak ada lagi yang mengambil.
+            while download_queue.get() is not None:
+                pass
+        cleanup_queue.put(None)
+
+
+def _pipeline_loop(
+    jc: _JobContext, download_queue: Queue, cleanup_queue: Queue, progress: dict
+) -> None:
     dg.set_low_priority(jc.low_priority)
     dg.set_context(jc.dataset_id)
     if jc.log_path:
@@ -1364,6 +1435,7 @@ def _pipeline_worker(jc: _JobContext, download_queue: Queue, cleanup_queue: Queu
     while True:
         item = download_queue.get()
         if item is None:
+            progress["sentinel_seen"] = True
             break
         jc.pause_event.wait()
         if jc.cancel_event.is_set():
@@ -1435,7 +1507,6 @@ def _pipeline_worker(jc: _JobContext, download_queue: Queue, cleanup_queue: Queu
                     sorted(expected - got),
                 )
             _flush_date(jc, date_key, members, cleanup_queue)
-    cleanup_queue.put(None)
 
 
 def _cleanup_worker(jc: _JobContext, cleanup_queue: Queue) -> None:
@@ -1604,6 +1675,12 @@ def _ingest_aux_days(
                  "missing_sources": sorted(missing_sources),
                  "tiers": {tier: len(paths) for tier, paths in produced.items()}},
             )
+        except dg.DownloadCancelled:
+            # Dibatalkan di tengah granule hari ini: hari ini tidak dihitung
+            # ok maupun gagal, dan tidak ditandai selesai, jadi run berikutnya
+            # (resume) mengerjakannya lagi dari awal.
+            logger.info("[ORCH] job_id=%d dibatalkan saat aux tanggal=%s", jc.job_id, date_key)
+            break
         except Exception as exc:
             failed_days += 1
             logger.exception("[ORCH] aux gagal tanggal=%s job_id=%d", day, jc.job_id)
@@ -1611,6 +1688,57 @@ def _ingest_aux_days(
             jc.meta.fail_open_jobs(exc)
             _count(failed=1)
     return ok_days, failed_days
+
+
+def _fuse_aux_day(jc: _JobContext, day: date) -> list[str]:
+    """FUSION satu hari dataset tanpa Sentinel-1 (D37). Returns berkas
+    HDF5+JSON yang ditulis.
+
+    Stack berisi group modis/ dan gpm/ saja di grid MODIS 500 m yang dipaku
+    (_dataset_fusion_grid family "modis"). Kegagalan dicatat lewat plog.stage
+    lalu dinaikkan; pemanggil yang memutuskan hari ini dihitung gagal."""
+    date_key = day.strftime("%Y%m%d")
+    planned_layers = sorted({
+        layer
+        for level in jc.plan.output_levels()
+        for layer in fusion_layers_for(jc.plan.source_levels_for_run(level))
+    })
+    with jc.plog.stage(
+        jc.dataset_id, date_key, module="MODULE9_FUSION", stage="FUSION",
+        message="Fusing MODIS+GPM into H5 (no Sentinel-1, MODIS 500 m grid)",
+        layers=planned_layers, processing_levels=list(jc.plan.output_levels()),
+    ) as st:
+        runs = create_fusion_stack(
+            jc.dataset_id, jc.dataset_name, day, jc.bbox_tuple, None,
+            db=jc.db, plan=jc.plan, fusion_strategy=jc.fusion_strategy,
+            region_id=jc.region_id, require_s1=False, s1_offset_days=None,
+        )
+        st.output(
+            output_paths=[str(run.h5_path) for run in runs],
+            processing_levels=[run.processing_level for run in runs],
+        )
+    return [str(path) for run in runs for path in (run.h5_path, run.json_path)]
+
+
+def _preview_aux_day(jc: _JobContext, day: date) -> None:
+    """PREVIEW satu hari dataset tanpa Sentinel-1. Tidak pernah melempar:
+    preview artefak turunan, HDF5 fusion-nya tidak bergantung padanya."""
+    date_key = day.strftime("%Y%m%d")
+    for level in jc.plan.output_levels():
+        try:
+            with jc.plog.stage(
+                jc.dataset_id, date_key, module="MODULE10_PREVIEW", stage="PREVIEW",
+                message=f"Rendering PNG preview level {level} (no Sentinel-1)",
+                acquisition_date=date_key, processing_level=level,
+            ):
+                generate_previews(
+                    jc.dataset_id, jc.dataset_name, day,
+                    processing_level=level, options=jc.preview_options,
+                )
+        except Exception:
+            logger.exception(
+                "[ORCH] PREVIEW tanpa-S1 gagal tanggal=%s level=%s", date_key, level
+            )
 
 
 def _run_aux_only(jc: _JobContext, date_from: date, date_to: date) -> None:
@@ -1621,10 +1749,11 @@ def _run_aux_only(jc: _JobContext, date_from: date, date_to: date) -> None:
     dataset. Tiap hari berdiri sendiri: satu hari yang gagal (granule NASA
     belum terbit) dicatat lalu dilewati, tidak menjatuhkan hari lain.
 
-    FUSION tidak dijalankan di jalur ini: create_fusion_stack memakai raster
-    GOLD Sentinel-1 sebagai grid referensi dan melempar tanpa itu. Fusi
-    tanpa-S1 (reproyeksi ke sumber ber-extent terbesar, DOCS/PIPELINE.md) belum
-    diimplementasikan.
+    Kalau dataset memfusikan (MODIS+GPM, FULL_COVERAGE -- satu-satunya
+    strategi yang sah tanpa S1, D37), FUSION dijalankan per hari SETELAH
+    seluruh aux selesai: satu HDF5 per hari di grid MODIS 500 m, tanpa group
+    sentinel1/. PREVIEW per hari ikut di jalur ini (tanpa S1, grid preview
+    bersama diambil dari raster MODIS, lihat module10).
     """
     total_days = (date_to - date_from).days + 1
     jc.dsmgr.set_job_status(jc.job_id, "DOWNLOADING")
@@ -1633,10 +1762,53 @@ def _run_aux_only(jc: _JobContext, date_from: date, date_to: date) -> None:
         jc.job_id, list(jc.plan.aux_sources()), total_days,
     )
 
+    fuse = (
+        "FUSION" not in jc.skip_stages
+        and jc.plan.fusion_eligible(jc.fusion_strategy)
+    )
+    if fuse and str(jc.fusion_strategy).upper() != FULL_COVERAGE:
+        # Dataset MODIS+GPM lama (sebelum D37) bisa menyimpan CO_OCCURRENCE/
+        # HYBRID. Tanpa tanggal S1 keduanya tidak punya tanggal fusi, jadi
+        # dilewati dengan alasan -- bukan dihitung sebagai fusi yang gagal.
+        logger.warning(
+            "[ORCH] job_id=%d FUSION dilewati: strategi %s butuh Sentinel-1; "
+            "tanpa S1 hanya FULL_COVERAGE", jc.job_id, jc.fusion_strategy,
+        )
+        fuse = False
     days = [date_from + timedelta(days=i) for i in range(total_days)]
+    fused_days = 0
     with dataset_log_file(jc.dataset_id, jc.dataset_name) as run_log_path:
         jc.log_path = run_log_path
         ok_days, failed_days = _ingest_aux_days(jc, days)
+
+        if fuse and not jc.cancel_event.is_set():
+            jc.fusion_plan = plan_fusion(jc.fusion_strategy, set(), date_from, date_to)
+            for day in jc.fusion_plan.fusion_dates:
+                jc.pause_event.wait()
+                if jc.cancel_event.is_set():
+                    break
+                # PREVIEW sebelum FUSION, sama dengan _finalize_date: pada
+                # fusion_output_only tier per-satelit baru dihapus di akhir,
+                # tapi urutannya dijaga supaya kedua jalur sebanding.
+                if "PREVIEW" not in jc.skip_stages:
+                    _preview_aux_day(jc, day)
+                try:
+                    _fuse_aux_day(jc, day)
+                    fused_days += 1
+                except Exception as exc:
+                    logger.exception(
+                        "[ORCH] fusi tanpa-S1 gagal tanggal=%s job_id=%d", day, jc.job_id
+                    )
+                    _record_worker_failure(jc, day.strftime("%Y%m%d"), "FUSION", exc)
+                    jc.meta.fail_open_jobs(exc)
+            if fused_days:
+                _ensure_reference_layers(jc)
+            if jc.fusion_output_only and not jc.cancel_event.is_set():
+                _apply_fusion_output_only(jc, fusion_written=fused_days > 0)
+
+        # D39: dataset tanpa fusi (RAW-only, MODIS/GPM saja) juga butuh masks/.
+        if ok_days and not jc.cancel_event.is_set():
+            _ensure_reference_layers(jc, pin_grid=True)
 
     total_size = _dir_size_bytes(jc.base_dir)
     jc.dsmgr.set_dataset_size(jc.dataset_id, total_size)
@@ -1647,12 +1819,16 @@ def _run_aux_only(jc: _JobContext, date_from: date, date_to: date) -> None:
         logger.info("[ORCH] job_id=%d dibatalkan", jc.job_id)
         return
 
-    final_status = "FAILED" if ok_days == 0 else "COMPLETED"
+    # Fusi yang diminta tapi tidak menghasilkan satu stack pun = job gagal,
+    # walau aux-nya lengkap: stack fusion adalah deliverable dataset ini.
+    final_status = "FAILED" if ok_days == 0 or (fuse and fused_days == 0) else "COMPLETED"
     jc.dsmgr.set_job_status(jc.job_id, final_status, completed_at=_now())
     _write_dataset_metadata(jc.dsmgr, jc.dataset_id, total_size)
     logger.info(
-        "[ORCH] job_id=%d aux-only selesai status=%s hari_ok=%d hari_gagal=%d",
+        "[ORCH] job_id=%d aux-only selesai status=%s hari_ok=%d hari_gagal=%d "
+        "hari_fusi=%s",
         jc.job_id, final_status, ok_days, failed_days,
+        fused_days if fuse else "-",
     )
 
 
@@ -1664,12 +1840,22 @@ def run_dataset_job(db: DatabaseClient, job_id: int) -> None:
     # Thread pemanggil ikut prioritas dan konteks jeda-nya: pra-lintasan
     # MODIS/GPM berjalan di sini, bukan di worker.
     prev_ctx = dg.current_context()
+    prev_cancel = dg.current_cancel_event()
     dg.set_context(ds_id)
+    # Pra-lintasan aux (dan _run_aux_only) berjalan di thread ini: event
+    # pembatalannya dipasang supaya unduhan granule berhenti di tengah, bukan
+    # menunggu hari itu selesai.
+    dg.set_cancel_event(get_cancel_event(job_id))
     try:
         with dg.low_priority(low):
             _run_dataset_job(db, job_id)
+    except dg.DownloadCancelled:
+        # Jaring terakhir: semua jalur yang diketahui sudah menangkapnya
+        # sendiri. Status CANCELLED sudah ditulis cancel_dataset().
+        logger.info("[ORCH] job_id=%d dibatalkan", job_id)
     finally:
         dg.set_context(prev_ctx)
+        dg.set_cancel_event(prev_cancel)
 
 
 def _run_dataset_job(db: DatabaseClient, job_id: int) -> None:
@@ -1713,6 +1899,17 @@ def _run_dataset_job(db: DatabaseClient, job_id: int) -> None:
         dsmgr.set_job_status(job_id, "FAILED", completed_at=_now())
         _write_dataset_metadata(dsmgr, dataset_id)
         return
+
+    # Dataset RAW-only yang dibuat sebelum D38 menyimpan required_tiers tanpa
+    # FUSED walau memilih strategi; dikoreksi di memori supaya run ulangnya
+    # menghasilkan stack fusi RAW seperti dataset baru.
+    run_tiers = required_tiers_for_run(required_tiers, plan, fusion_strategy)
+    if run_tiers != list(required_tiers or []):
+        logger.info(
+            "[ORCH] job_id=%d dataset RAW-only berstrategi %s: FUSED ditambahkan "
+            "ke required_tiers run ini (D38)", job_id, fusion_strategy,
+        )
+    required_tiers = run_tiers
 
     # Dua sumber pembatas tahap, di-union:
     #   1. required_tiers dataset (retensi tier yang diminta user);
@@ -1771,6 +1968,7 @@ def _run_dataset_job(db: DatabaseClient, job_id: int) -> None:
         fusion_plan=None,
         preview_options=dataset.get("preview_options"),
         low_priority=dg.is_low_priority(),
+        fusion_output_only=bool(dataset.get("fusion_output_only")),
     )
 
     dsmgr.set_job_status(job_id, "PREPARING", started_at=_now())
@@ -1930,6 +2128,10 @@ def _run_dataset_job(db: DatabaseClient, job_id: int) -> None:
                     or list(jc.base_dir.glob("**/fusion/**/*.h5"))
                 ),
             )
+
+        # D39: dataset S1 tanpa fusi juga butuh masks/ (idempoten bila sudah ada).
+        if not cancel_event.is_set():
+            _ensure_reference_layers(jc, pin_grid=True)
 
     total_size = _dir_size_bytes(base_dir)
     dsmgr.set_dataset_size(dataset_id, total_size)

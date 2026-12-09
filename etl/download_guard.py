@@ -253,9 +253,18 @@ MAX_RETRY_AFTER_S = float(os.getenv("DOWNLOAD_MAX_RETRY_AFTER_S", "300"))
 THROTTLE_STATUSES = frozenset({429, 503})
 
 
-class DownloadCancelled(Exception):
-    """Job dibatalkan selama menunggu jeda retry. Sengaja bukan OSError supaya
-    tidak ditangkap jalur retry jaringan."""
+class DownloadCancelled(BaseException):
+    """Job dibatalkan selama unduhan atau jeda retry.
+
+    Turunan BaseException, bukan Exception -- alasannya sama dengan
+    asyncio.CancelledError: unduhan MODIS/GPM dibungkus berlapis-lapis
+    `except Exception` yang sengaja menelan kegagalan per tile/band/sumber
+    (satu granule gagal tidak boleh menjatuhkan tanggal itu). Pembatalan
+    BUKAN kegagalan granule; kalau ikut tertelan, job baru berhenti di cek
+    berikutnya, yaitu per HARI -- terukur sampai ~10 menit. Sebagai
+    BaseException ia menembus lapisan itu dan baru ditangkap orkestrator
+    (module5), yang memang memutuskan nasib job.
+    """
 
 
 def retry_delay(attempt: int, retry_after: str | None = None) -> float:
@@ -346,7 +355,10 @@ def wait_for_breaker(source: str, cancel_event: threading.Event | None = None) -
 
 def sleep_or_cancel(delay: float, cancel_event: threading.Event | None = None) -> None:
     """Tidur `delay` detik, tapi bangun dan lempar DownloadCancelled begitu
-    job dibatalkan -- jeda 429 bisa sampai 5 menit."""
+    job dibatalkan -- jeda 429 bisa sampai 5 menit. Tanpa `cancel_event`,
+    event pembatalan thread ini (set_cancel_event) yang dipakai."""
+    if cancel_event is None:
+        cancel_event = current_cancel_event()
     if cancel_event is None:
         time.sleep(delay)
         return
@@ -414,6 +426,33 @@ def set_context(dataset_id: int | None) -> None:
 
 def current_context() -> int | None:
     return getattr(_ctx, "dataset_id", None)
+
+
+def set_cancel_event(event: threading.Event | None) -> None:
+    """Pasang event pembatalan job untuk thread ini.
+
+    Unduhan MODIS/GPM dipanggil lewat beberapa lapis fungsi (module9 ->
+    module7/8 -> _download_with_retry) yang tidak membawa cancel_event, dan
+    menambahkannya ke setiap tanda tangan akan menyentuh semua pemanggil lain
+    (live_cycle, refusion, tes). Thread-local, seperti set_context: orkestrator
+    memasangnya di thread yang mengerjakan job, dan granule loop cukup
+    memanggil raise_if_cancelled().
+    """
+    _ctx.cancel_event = event
+
+
+def current_cancel_event() -> threading.Event | None:
+    return getattr(_ctx, "cancel_event", None)
+
+
+def raise_if_cancelled(what: str = "download") -> None:
+    """Lempar DownloadCancelled kalau job thread ini sudah dibatalkan.
+
+    Murah (cuma Event.is_set), jadi aman dipanggil per chunk unduhan.
+    """
+    ev = current_cancel_event()
+    if ev is not None and ev.is_set():
+        raise DownloadCancelled(f"job cancelled during {what}")
 
 
 def note_wait(source: str, delay: float, reason: str,

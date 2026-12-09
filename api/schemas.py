@@ -221,6 +221,11 @@ class CreateDatasetRequest(BaseModel):
     preview_options: list[str] | None = None
     quality_settings: DatasetQualitySettings | None = None
     generate_preview: bool = True
+    # Opsi "sejajarkan grid dengan dataset X": fusion_grid dataset baru dipaku
+    # ke kisi piksel dataset X (diperluas ke AOI baru), supaya hasilnya bisa
+    # digabung dengan X lewat /api/merge. Keberadaan/status X diperiksa di
+    # DatasetManager (butuh database); di sini cuma bentuk dan prasyaratnya.
+    align_grid_with_dataset_id: int | None = Field(default=None, ge=1)
 
     @field_validator("sources")
     @classmethod
@@ -265,8 +270,9 @@ class CreateDatasetRequest(BaseModel):
     @model_validator(mode="after")
     def _validate_fusion_strategy(self) -> "CreateDatasetRequest":
         # Wajib kalau sumbernya >1 DAN ada sentinel1; harus null kalau cuma 1
-        # sumber atau tanpa sentinel1 (fusi berjangkar S1; DOCS/INTERFACE.md,
-        # bagian Validation). Aturan ini tidak bisa jadi CHECK constraint --
+        # sumber. Tanpa sentinel1 boleh null atau FULL_COVERAGE saja (fusi
+        # MODIS+GPM per hari di grid MODIS; DOCS/INTERFACE.md, bagian
+        # Validation, dan D37). Aturan ini tidak bisa jadi CHECK constraint --
         # jumlah sumber ada di tabel lain -- jadi ditegakkan di sini dan lagi
         # di database_client untuk penulis non-API.
         from etl.database_client import _validate_fusion_strategy
@@ -275,6 +281,19 @@ class CreateDatasetRequest(BaseModel):
             self.fusion_strategy, source_count=len(self.sources),
             has_sentinel1="sentinel1" in self.sources,
         )
+        return self
+
+    @model_validator(mode="after")
+    def _validate_grid_alignment(self) -> "CreateDatasetRequest":
+        # Grid fusion hanya dipakai kalau dataset menjalankan fusion. Tanpa
+        # strategi fusi, grid yang dipaku tidak pernah dibaca -- menerimanya
+        # akan memberi kesan dataset ini bisa digabung padahal tidak ada
+        # stack fusion yang akan lahir.
+        if self.align_grid_with_dataset_id is not None and self.fusion_strategy is None:
+            raise ValueError(
+                "align_grid_with_dataset_id needs a fusion dataset "
+                "(more than one source, with fusion_strategy)"
+            )
         return self
 
 
@@ -342,6 +361,12 @@ class DatasetItem(BaseModel):
     fusion_strategy: str | None = None
     fusion_output_only: bool = False
     s1_match_tolerance_days: int = 2
+    # Grid fusion sudah dipaku? (wizard: pilihan "sejajarkan grid dengan").
+    has_fusion_grid: bool = False
+    # dataset_id acuan kalau grid dataset ini disejajarkan lewat wizard.
+    grid_aligned_with: int | None = None
+    # "s1" / "modis" (D37): wizard hanya menawarkan acuan grid sekeluarga.
+    fusion_grid_family: str | None = None
     # Arah orbit S1 dari quality_settings; None = keduanya. Ditampilkan di kartu.
     s1_orbit_direction: str | None = None
     preview_options: list[str] = Field(default_factory=list)

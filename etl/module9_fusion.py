@@ -87,7 +87,13 @@ from etl.pipeline_logger import PipelineLogger
 from etl.processing_plan import GPM as GPM_PLAN_NAME
 from etl.processing_plan import MODIS as MODIS_PLAN_NAME
 from etl.processing_plan import SENTINEL1 as S1_PLAN_NAME
-from etl.fusion_strategies import FILENAME_SUFFIX, SUBFOLDER
+from etl.fusion_strategies import (  # GRID_FAMILY_*: fusion_grid["family"]
+    FILENAME_SUFFIX,
+    GRID_FAMILY_MODIS,
+    GRID_FAMILY_S1,
+    SUBFOLDER,
+    grid_family,
+)
 from etl.processing_plan import (
     PROCESSED,
     RAW,
@@ -106,6 +112,14 @@ HDF5_CHUNK_MAX = 256
 # Band Sentinel-1 yang ikut difusikan. Sama di kedua level: "RAW" untuk SAR
 # tetap berarti terkalibrasi (DOCS/PIPELINE.md), yang berubah cuma tier sumbernya.
 S1_FUSION_BANDS: tuple[str, ...] = ("VV", "VH")
+
+# Grid fusi dataset tanpa Sentinel-1 (D37): kisi MODIS 500 m, 1/240 derajat.
+# Itu ukuran sel grid sinusoidal MODIS 500 m (463,3 m) di ekuator dan tepat
+# dua kali sel MCDWD 250 m (ubin 10 derajat / 4800), jadi FLOOD jatuh 2x2 ke
+# satu sel tanpa interpolasi. Origin dipaku ke kelipatan 1/240 derajat supaya
+# dua dataset tanpa-S1 di AOI berbeda selalu sefase dan bisa di-merge.
+MODIS_GRID_RES_DEG = 1.0 / 240.0
+
 
 
 @dataclass(frozen=True)
@@ -1251,11 +1265,31 @@ def _aoi_reference_grid(
     return transform, CRS.from_epsg(4326), (height, width)
 
 
+def _modis_grid(
+    aoi_bbox: tuple[float, float, float, float],
+) -> tuple[object, object, tuple[int, int]]:
+    """Grid MODIS 500 m (EPSG:4326, MODIS_GRID_RES_DEG) yang mencakup AOI,
+    dengan origin di kelipatan MODIS_GRID_RES_DEG (lihat konstantanya)."""
+    import math
+
+    from rasterio.transform import from_origin
+
+    res = MODIS_GRID_RES_DEG
+    min_lon, min_lat, max_lon, max_lat = aoi_bbox
+    eps = 1e-6
+    west = math.floor(min_lon / res + eps) * res
+    north = math.ceil(max_lat / res - eps) * res
+    width = max(1, math.ceil((max_lon - west) / res - eps))
+    height = max(1, math.ceil((north - min_lat) / res - eps))
+    return from_origin(west, north, res, res), CRS.from_epsg(4326), (height, width)
+
+
 def _dataset_fusion_grid(
     db: DatabaseClient,
     dataset_id: int,
-    tier: str,
+    tier: str | None,
     aoi_bbox: tuple[float, float, float, float],
+    family: str = GRID_FAMILY_S1,
 ) -> tuple[object, object, tuple[int, int]]:
     """Grid tempat SEMUA stack dataset ini dirakit: kotak AOI penuh, pada
     resolusi raster Sentinel-1 dataset itu.
@@ -1299,6 +1333,16 @@ def _dataset_fusion_grid(
     if pinned is not None:
         return pinned
 
+    # 4. TANPA S1 (D37) tidak ada raster S1 untuk diikuti: gridnya kisi MODIS
+    #    500 m di atas AOI. FLOOD 250 m turun ke sana dengan nearest (2x2 sel
+    #    jadi satu, sama seperti lapisan MODIS lain di-reproject ke grid S1),
+    #    GPM 0,1 derajat naik dengan nearest jadi blok sel IMERG.
+    if family == GRID_FAMILY_MODIS:
+        transform, crs, shape = _modis_grid(aoi_bbox)
+        _pin_grid(db, dataset_id, transform, crs, shape, GRID_FAMILY_MODIS,
+                  family=GRID_FAMILY_MODIS)
+        return transform, crs, shape
+
     reference = _dataset_s1_reference_grid(db, dataset_id, tier)
     if reference is not None:
         ref_transform, ref_crs, _ = reference
@@ -1320,7 +1364,8 @@ def _dataset_fusion_grid(
     # di-resample tipis ke grid itu. Itu disengaja: grid yang bercabang
     # membuat deret waktunya tidak bisa ditumpuk sama sekali, sedangkan
     # resampling tipis cuma menggeser nilai sepersekian piksel.
-    _pin_grid(db, dataset_id, transform, ref_crs, (height, width), origin)
+    _pin_grid(db, dataset_id, transform, ref_crs, (height, width), origin,
+              family=GRID_FAMILY_S1)
     return transform, ref_crs, (height, width)
 
 
@@ -1571,6 +1616,7 @@ def _pin_grid(
     crs: object,
     shape: tuple[int, int],
     origin: str,
+    family: str = GRID_FAMILY_S1,
 ) -> None:
     """Simpan grid dataset supaya jalan berikutnya memakai yang sama persis.
 
@@ -1589,6 +1635,7 @@ def _pin_grid(
         "width": int(shape[1]),
         "crs": str(crs),
         "origin": origin,
+        "family": family,
         "pinned_at": datetime.now(timezone.utc).isoformat(),
     }
     with db.session() as sess:
@@ -1602,6 +1649,64 @@ def _pin_grid(
         "[M9] grid dataset %s dipaku: %dx%d dari %s",
         dataset_id, shape[0], shape[1], origin,
     )
+
+
+def aligned_fusion_grid(
+    reference: dict,
+    aoi_bbox: tuple[float, float, float, float],
+    reference_dataset_id: int,
+) -> dict:
+    """Grid untuk AOI baru yang sejajar piksel dengan grid dataset acuan.
+
+    Dipakai opsi wizard "sejajarkan grid dengan dataset X". Yang disalin BUKAN
+    grid X apa adanya: grid X berekstensi AOI X, dan _dataset_fusion_grid
+    memakai grid yang dipaku sebagai ekstensi stack, jadi AOI baru akan
+    terpotong ke kotak X. Yang disalin adalah KISI-nya -- crs, ukuran piksel,
+    dan fase origin -- lalu kotaknya diperluas ke kelipatan piksel terdekat
+    yang mencakup AOI baru. Selisih origin dengan X selalu kelipatan bulat
+    piksel, persis syarat `GridSignature.compatible_with` di dataset_merge,
+    sehingga stack kedua dataset bisa ditempel tanpa resample.
+
+    Raises ValueError kalau grid acuan rusak atau bukan derajat (bbox AOI
+    selalu EPSG:4326, kisi lain butuh reproyeksi bbox yang tidak dilakukan).
+    """
+    import math
+
+    try:
+        t = [float(v) for v in reference["transform"]]
+        crs = str(reference["crs"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError(f"reference fusion_grid is unreadable: {exc}") from exc
+    if len(t) < 6 or t[1] != 0.0 or t[3] != 0.0:
+        raise ValueError("reference fusion_grid must be an unrotated transform")
+    if crs.upper() not in ("EPSG:4326", "OGC:CRS84"):
+        raise ValueError(f"reference fusion_grid CRS {crs} is not EPSG:4326")
+    res_x, res_y = abs(t[0]), abs(t[4])
+    if res_x <= 0 or res_y <= 0:
+        raise ValueError("reference fusion_grid has zero pixel size")
+    x0, y0 = t[2], t[5]
+
+    min_lon, min_lat, max_lon, max_lat = aoi_bbox
+    # Toleransi 1e-6 piksel: batas AOI yang sudah tepat di garis kisi (mis.
+    # strip yang dipotong dari grid yang sama) jangan tergeser satu piksel
+    # hanya karena galat pembulatan float.
+    eps = 1e-6
+    col0 = math.floor((min_lon - x0) / res_x + eps)
+    row0 = math.floor((y0 - max_lat) / res_y + eps)
+    west = x0 + col0 * res_x
+    north = y0 - row0 * res_y
+    width = max(1, math.ceil((max_lon - west) / res_x - eps))
+    height = max(1, math.ceil((north - min_lat) / res_y - eps))
+    return {
+        "transform": [t[0], 0.0, west, 0.0, t[4], north],
+        "height": int(height),
+        "width": int(width),
+        "crs": crs,
+        "origin": f"aligned_to_dataset:{int(reference_dataset_id)}",
+        "family": grid_family(reference),
+        "aligned_with_dataset_id": int(reference_dataset_id),
+        "pinned_at": datetime.now(timezone.utc).isoformat(),
+    }
 
 
 def _dataset_s1_reference_grid(
@@ -1633,6 +1738,26 @@ def _dataset_s1_reference_grid(
         with rasterio.open(path) as ref:
             return ref.transform, ref.crs, (ref.height, ref.width)
     return None
+
+
+def _aux_parent_product_ids(
+    db: DatabaseClient, dataset_id: int, layer_sources: dict[str, dict]
+) -> list[int]:
+    """product_id data_products milik berkas aux yang dibaca stack ini."""
+    paths = sorted({
+        src["path"] for name, src in layer_sources.items()
+        if src.get("path") and not name.startswith("sentinel1/")
+    })
+    if not paths:
+        return []
+    with db.session() as sess:
+        return list(sess.scalars(
+            select(DataProduct.product_id).where(
+                DataProduct.dataset_id == dataset_id,
+                DataProduct.file_path.in_(paths),
+                DataProduct.is_latest == True,  # noqa: E712
+            ).order_by(DataProduct.product_id)
+        ).all())
 
 
 def _build_fusion_stack_for_level(
@@ -1672,11 +1797,14 @@ def _build_fusion_stack_for_level(
     source_tiers = {
         name: plan.sources[name].tier_for_run(run_level) for name in source_levels
     }
-    s1_tier = source_tiers[S1_PLAN_NAME]
+    # Dataset tanpa Sentinel-1 (D37): MODIS+GPM saja, satu stack per hari di
+    # grid MODIS, tanpa group sentinel1/ sama sekali (fusion_layers_for).
+    has_s1 = S1_PLAN_NAME in source_levels
+    s1_tier = source_tiers.get(S1_PLAN_NAME)
 
     s1 = (
         _find_s1_products(db, dataset_id, scene_id, tier=s1_tier)
-        if scene_id is not None else None
+        if has_s1 and scene_id is not None else None
     )
     if s1 is not None and s1_files:
         # Raster hasil mosaik menggantikan raster frame tunggal, tapi baris
@@ -1704,7 +1832,7 @@ def _build_fusion_stack_for_level(
                 db, dataset_id, s1["mosaic_of"], s1_tier
             )
     if s1 is None or (not s1["vv_path"] and not s1["vh_path"]):
-        if require_s1:
+        if require_s1 and has_s1:
             raise RuntimeError(
                 f"No S1 {s1_tier} product found for scene_id={scene_id} "
                 f"s1_date={s1_date.isoformat()} (run level {run_level})"
@@ -1718,11 +1846,17 @@ def _build_fusion_stack_for_level(
                 "require_s1=False needs a region_id to create the placeholder "
                 "scene to which the fusion data_products are attached"
             )
-        logger.info(
-            "[M9] tanggal=%s tanpa scene S1 (strategi=%s): stack ditulis dengan "
-            "group sentinel1/ berisi NaN di atas grid AOI",
-            s1_date.isoformat(), fusion_strategy,
-        )
+        if has_s1:
+            logger.info(
+                "[M9] tanggal=%s tanpa scene S1 (strategi=%s): stack ditulis dengan "
+                "group sentinel1/ berisi NaN di atas grid AOI",
+                s1_date.isoformat(), fusion_strategy,
+            )
+        else:
+            logger.info(
+                "[M9] tanggal=%s dataset tanpa Sentinel-1 (strategi=%s): stack "
+                "MODIS/GPM di grid MODIS 500 m", s1_date.isoformat(), fusion_strategy,
+            )
         # Kunci rekaman ini HARUS sama dengan hasil _find_s1_products: kode di
         # bawah membaca vv_product_id/vh_product_id untuk lineage. Tanpa kedua
         # kunci itu setiap hari tanpa-S1 jatuh KeyError SETELAH HDF5 dan baris
@@ -1758,7 +1892,8 @@ def _build_fusion_stack_for_level(
     # Satu grid untuk seluruh dataset, hari ber-S1 maupun tidak: itulah yang
     # membuat deret waktunya bisa ditumpuk (lihat _dataset_fusion_grid).
     ref_transform, ref_crs, ref_shape = _dataset_fusion_grid(
-        db, dataset_id, s1_tier, aoi_bbox
+        db, dataset_id, s1_tier, aoi_bbox,
+        family=GRID_FAMILY_S1 if has_s1 else GRID_FAMILY_MODIS,
     )
 
     expected_layers = fusion_layers_for(source_levels)
@@ -1792,7 +1927,10 @@ def _build_fusion_stack_for_level(
             progress_cb(name, done, total_layers)
 
     # --- Sentinel-1 ---------------------------------------------------------
-    for band, path_key in (("VV", "vv_path"), ("VH", "vh_path")):
+    # Dataset tanpa S1 tidak menulis group sentinel1/ sama sekali: "sensor
+    # tidak diminta", bukan "diminta tapi hilang" (lihat fusion_layers_for).
+    s1_bands = (("VV", "vv_path"), ("VH", "vh_path")) if has_s1 else ()
+    for band, path_key in s1_bands:
         name = f"sentinel1/{band}"
         # Direproject seperti MODIS/GPM, bukan dibaca apa adanya: raster S1
         # hidup di grid jejak scene-nya sendiri, sementara stack ini dirakit di
@@ -1961,6 +2099,10 @@ def _build_fusion_stack_for_level(
             "temporal_offset_modis": offsets[MODIS_PLAN_NAME],
             "temporal_offset_gpm": offsets[GPM_PLAN_NAME],
             "aux_day_rule": "the feature date, or the day before; never after",
+            # Kisi tempat stack dirakit: "s1" (resolusi raster S1) atau
+            # "modis" (500 m, dataset tanpa S1). Stack dua keluarga tidak
+            # pernah sefase, jadi merge memeriksa ini sebelum grid-nya.
+            "grid_family": GRID_FAMILY_S1 if has_s1 else GRID_FAMILY_MODIS,
         },
     )
 
@@ -2108,6 +2250,10 @@ def _build_fusion_stack_for_level(
         parent_ids = [
             s1[key] for key in ("vv_product_id", "vh_product_id") if s1.get(key)
         ]
+        if not has_s1:
+            # Tanpa S1 induknya produk MODIS/GPM yang benar-benar dibaca;
+            # tanpa ini stack MODIS+GPM tidak punya lineage sama sekali.
+            parent_ids.extend(_aux_parent_product_ids(db, dataset_id, layer_sources))
         for member_scene_id in s1_member_scene_ids:
             if member_scene_id == s1["scene_id"]:
                 continue
@@ -2166,7 +2312,7 @@ def create_fusion_stack(
     dataset_name: str,
     s1_date: date_type,
     aoi_bbox: tuple[float, float, float, float],
-    scene_id: int,
+    scene_id: int | None,
     db: DatabaseClient | None = None,
     progress_cb: Callable[[str, int, int], None] | None = None,
     plan: ProcessingPlan | None = None,
@@ -2225,9 +2371,14 @@ def create_fusion_stack(
               Produk S1-nya ikut dicatat sebagai induk lineage, supaya stack
               hasil mosaik tidak mengaku lahir dari satu frame saja.
 
+    Tanpa SENTINEL1 di konfigurasi (D37, hanya FULL_COVERAGE): `scene_id`
+    diabaikan, stack berisi group modis/ dan gpm/ saja di grid MODIS 500 m
+    (`_dataset_fusion_grid` family "modis"), atribut root sources=[MODIS, GPM].
+
     Raises:
-        RuntimeError: SENTINEL1 tidak dikonfigurasi; atau produk S1 di tier
-        yang diminta tidak ada SEMENTARA require_s1=True.
+        RuntimeError: tanpa SENTINEL1 tapi sumber aux kurang dari dua atau
+        region_id kosong; atau produk S1 di tier yang diminta tidak ada
+        SEMENTARA require_s1=True.
     """
     owns_db = db is None
     db = db or DatabaseClient.from_env()
@@ -2235,13 +2386,22 @@ def create_fusion_stack(
     try:
         plan = plan or load_processing_plan(db, dataset_id)
         if not plan.is_configured(S1_PLAN_NAME):
-            raise RuntimeError(
-                f"FUSION dataset={dataset_id} was requested without SENTINEL1 in "
-                "dataset_source_config. Fusion in this pipeline is anchored to the grid "
-                "and acquisition date of the S1 scene; without S1 there is no "
-                "reference grid or date to pair with "
-                "(DOCS/PIPELINE.md)."
-            )
+            # Jalur tanpa S1 (D37): satu stack per hari di grid MODIS. Butuh
+            # dua sumber aux (tidak ada yang difusikan dengan satu sumber) dan
+            # region_id untuk scene placeholder tempat data_products menempel.
+            if len(plan.aux_sources()) < 2:
+                raise RuntimeError(
+                    f"FUSION dataset={dataset_id} without SENTINEL1 needs both "
+                    f"MODIS and GPM, got {list(plan.aux_sources())}"
+                )
+            if region_id is None:
+                raise RuntimeError(
+                    f"FUSION dataset={dataset_id} without SENTINEL1 needs region_id "
+                    "for the placeholder scene"
+                )
+            scene_id = None
+            require_s1 = False
+            s1_offset_days = None
 
         return [
             _build_fusion_stack_for_level(

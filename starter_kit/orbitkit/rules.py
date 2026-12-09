@@ -208,9 +208,10 @@ def evaluate(manifest: dict, cid: str, profile, grid_hw: tuple[int, int] | None 
     if "min_grid_px" in need:
         hw = grid_hw
         if hw is None and s.grid.get("shape"):
-            from .grid import auto_step
-            st = auto_step(tuple(s.grid["shape"]), mode="quick")
-            hw = (s.grid["shape"][0] // st, s.grid["shape"][1] // st)
+            # Same rule as the notebooks (nb.session): land_distance.tif when present, quick mode.
+            from .grid import analysis_grid
+            g, _, _ = analysis_grid(s.grid, (getattr(profile, "reference", None) or {}).get("land_distance"))
+            hw = g.shape if g else None
         if hw and min(hw) < need["min_grid_px"]:
             v.ok = False
             v.reasons.append(f"Grid after aggregation is {hw[0]} x {hw[1]} pixels; image patches need at "

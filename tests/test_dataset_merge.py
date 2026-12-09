@@ -317,3 +317,165 @@ def test_kandidat_dikelompokkan_per_tanggal(tmp_path, monkeypatch):
     assert [c.date_key for c in cands] == ["20251201"]
     assert cands[0].mergeable
     assert cands[0].dataset_ids == [27, 28]
+
+
+def _roots(tmp_path, monkeypatch, specs):
+    from etl import folder_manager as fm
+
+    roots = {}
+    for did, name in specs:
+        root = tmp_path / f"{did}_{name}"
+        (root / "fusion").mkdir(parents=True)
+        roots[did] = root
+    monkeypatch.setattr(fm, "get_dataset_root", lambda did, name: roots[did])
+    return roots
+
+
+def _set_level(path, level):
+    with h5py.File(path, "a") as h:
+        h.attrs["processing_level"] = level
+
+
+def test_dataset_tak_cocok_tidak_memblokir_pasangan_yang_cocok(tmp_path, monkeypatch):
+    """Kasus Depok: dataset 2 (AOI penuh, HYBRID, RAW+PROCESSED) di grid yang
+    sama dengan strip 5 dan 6 (CO_OCCURRENCE). Dulu keempat stack masuk satu
+    kelompok dan 5+6 ikut terhalang; sekarang 5+6 bisa digabung dan dataset 2
+    tampil sebagai kandidat terhalang beserta alasannya."""
+    roots = _roots(tmp_path, monkeypatch, ((2, "FULL"), (5, "BARAT"), (6, "TIMUR")))
+    full = ("s1_vv", "s1_vh", "modis_ndvi")
+    p = write_stack(roots[2] / "fusion" / "fusion_20261203_hybrid_processed.h5",
+                    west=WEST0, north=NORTH0, height=10, width=20,
+                    layers=full, strategy="HYBRID")
+    _set_level(p, "PROCESSED")
+    r = write_stack(roots[2] / "fusion" / "fusion_20261203_hybrid_raw.h5",
+                    west=WEST0, north=NORTH0, height=10, width=20,
+                    layers=("s1_vv",), strategy="HYBRID")
+    _set_level(r, "RAW")
+    write_stack(roots[5] / "fusion" / "fusion_20261203_cooccurrence_processed.h5",
+                west=WEST0, north=NORTH0, height=10, width=10)
+    write_stack(roots[6] / "fusion" / "fusion_20261203_cooccurrence_processed.h5",
+                west=WEST0 + 10 * RES, north=NORTH0, height=10, width=10)
+
+    cands = find_candidates([
+        {"dataset_id": 2, "name": "FULL"},
+        {"dataset_id": 5, "name": "BARAT"},
+        {"dataset_id": 6, "name": "TIMUR"},
+    ])
+    ready = [c for c in cands if c.mergeable]
+    blocked = [c for c in cands if not c.mergeable]
+    assert [c.dataset_ids for c in ready] == [[5, 6]]
+    assert ready[0].out_width == 20
+    assert len(blocked) == 1
+    assert blocked[0].dataset_ids == [2, 5, 6]
+    assert blocked[0].blocked_reason
+    # Stack RAW dataset 2 tidak ikut: tidak ada dataset lain di level RAW.
+    assert all(s.processing_level == "PROCESSED" for c in cands for s in c.stacks)
+
+
+def test_grid_tidak_sejajar_tampil_sebagai_terhalang(tmp_path, monkeypatch):
+    """Dulu dua dataset di grid berbeda jatuh ke ember berbeda dan hilang
+    tanpa jejak; sekarang tampil terhalang dengan alasan grid."""
+    roots = _roots(tmp_path, monkeypatch, ((1, "A"), (2, "B")))
+    write_stack(roots[1] / "fusion" / "fusion_20251201_x.h5",
+                west=WEST0, north=NORTH0, height=10, width=10)
+    write_stack(roots[2] / "fusion" / "fusion_20251201_x.h5",
+                west=WEST0 + 10.5 * RES, north=NORTH0, height=10, width=10)
+    cands = find_candidates([{"dataset_id": 1, "name": "A"}, {"dataset_id": 2, "name": "B"}])
+    assert len(cands) == 1
+    assert not cands[0].mergeable
+    assert "not aligned" in cands[0].blocked_reason
+
+
+def test_dua_dataset_raw_only_digabung_tetap_raw(tmp_path, monkeypatch):
+    """D38: dataset RAW-only hanya menulis stack RAW. Dua dataset seperti itu
+    menjadi kandidat di level RAW, dan berkas gabungannya ditandai RAW."""
+    from etl.dataset_merge import merge_stacks
+
+    roots = _roots(tmp_path, monkeypatch, ((7, "A"), (8, "B")))
+    a = write_stack(roots[7] / "fusion" / "fusion_20261203_fullcoverage_raw.h5",
+                    west=WEST0, north=NORTH0, height=10, width=10)
+    b = write_stack(roots[8] / "fusion" / "fusion_20261203_fullcoverage_raw.h5",
+                    west=WEST0 + 10 * RES, north=NORTH0, height=10, width=10)
+    _set_level(a, "RAW")
+    _set_level(b, "RAW")
+    cands = find_candidates([{"dataset_id": 7, "name": "A"}, {"dataset_id": 8, "name": "B"}])
+    assert len(cands) == 1 and cands[0].mergeable
+    assert {s.processing_level for s in cands[0].stacks} == {"RAW"}
+    out = merge_stacks(cands[0].stacks, tmp_path / "m.h5", preview=False)
+    with h5py.File(out, "r") as h:
+        assert h.attrs["processing_level"] == "RAW"
+
+
+def test_satu_stack_per_dataset_processed_didahulukan(tmp_path):
+    from etl.dataset_merge import one_per_dataset
+
+    raw = info_for(write_stack(tmp_path / "fusion_20251201_raw.h5",
+                               west=WEST0, north=NORTH0, height=5, width=5), 1, "A")
+    raw.processing_level = "RAW"
+    proc = info_for(write_stack(tmp_path / "fusion_20251201_proc.h5",
+                                west=WEST0, north=NORTH0, height=5, width=5), 1, "A")
+    assert one_per_dataset([raw, proc]) == [proc]
+    assert one_per_dataset([raw]) == [raw]
+
+
+# ---------------------------------------------------------------------------
+# Stack tanpa Sentinel-1 (D37): grid MODIS 500 m, lapisan modis/* + gpm/*
+# ---------------------------------------------------------------------------
+MODIS_RES = 1.0 / 240.0
+NO_S1_LAYERS = ("gpm/rainfall_24h", "modis/FLOOD")
+
+
+def _write_no_s1_stack(path, *, west, north, height=8, width=6):
+    """Stack seperti tulisan module9 untuk dataset tanpa S1: lapisan di dalam
+    grup, FLOOD uint8 dengan nodata 255, atribut grid_family="modis"."""
+    with h5py.File(path, "w") as h:
+        rain = np.arange(height * width, dtype=np.float32).reshape(height, width) + west
+        flood = np.full((height, width), 1, dtype=np.uint8)
+        flood[0, 0] = 255
+        h.create_dataset("gpm/rainfall_24h", data=rain)
+        h.create_dataset("modis/FLOOD", data=flood)
+        h.attrs["layers"] = list(NO_S1_LAYERS)
+        h.attrs["height"] = height
+        h.attrs["width"] = width
+        h.attrs["crs"] = "EPSG:4326"
+        h.attrs["fusion_strategy"] = "FULL_COVERAGE"
+        h.attrs["grid_family"] = "modis"
+        h.attrs["sources"] = ["MODIS", "GPM"]
+        h.attrs["transform"] = [MODIS_RES, 0.0, west, 0.0, -MODIS_RES, north]
+    return path
+
+
+def test_stack_tanpa_s1_bersebelahan_bisa_digabung(tmp_path):
+    west_a, north = 106.5, -6.0
+    west_b = west_a + 6 * MODIS_RES
+    a = _write_no_s1_stack(tmp_path / "fusion_20240305_fullcoverage_processed.h5",
+                           west=west_a, north=north)
+    (tmp_path / "b").mkdir()
+    b = _write_no_s1_stack(tmp_path / "b" / "fusion_20240305_fullcoverage_processed.h5",
+                           west=west_b, north=north)
+    stacks = [info_for(a, 1, "A"), info_for(b, 2, "B")]
+    assert {s.grid_family for s in stacks} == {"modis"}
+    cand = check_mergeable(stacks)
+    assert cand.mergeable, cand.blocked_reason
+
+    out = merge_stacks(stacks, tmp_path / "merged.h5", preview=False)
+    with h5py.File(out, "r") as h:
+        assert h.attrs["grid_family"] == "modis"
+        assert h["modis/FLOOD"].dtype == np.uint8
+        assert h["modis/FLOOD"].shape == (8, 12)
+        # Kolom 0..5 dari A, 6..11 dari B, nilai utuh tanpa resample.
+        with h5py.File(b, "r") as src:
+            np.testing.assert_array_equal(
+                h["gpm/rainfall_24h"][:, 6:], src["gpm/rainfall_24h"][()]
+            )
+
+
+def test_stack_tanpa_s1_dan_stack_s1_tidak_digabung(tmp_path):
+    a = _write_no_s1_stack(tmp_path / "fusion_20240305_fullcoverage_processed.h5",
+                           west=106.5, north=-6.0)
+    b = write_stack(tmp_path / "fusion_20240305_fullcoverage_processed_s1.h5",
+                    west=WEST0, north=NORTH0, height=4, width=4,
+                    layers=NO_S1_LAYERS, strategy="FULL_COVERAGE")
+    cand = check_mergeable([info_for(a, 1, "MODIS-GPM"), info_for(b, 2, "S1")])
+    assert not cand.mergeable
+    assert "without Sentinel-1 cannot be merged" in cand.blocked_reason

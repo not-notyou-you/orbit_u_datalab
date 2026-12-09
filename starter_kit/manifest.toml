@@ -34,7 +34,7 @@ files = [
   "orbitkit/tracks.py", "orbitkit/profile.py", "orbitkit/rules.py", "orbitkit/config.py",
   "orbitkit/grid.py", "orbitkit/stack.py", "orbitkit/labels.py", "orbitkit/landmask.py",
   "orbitkit/split.py", "orbitkit/metrics.py", "orbitkit/stats.py", "orbitkit/plotting.py",
-  "orbitkit/runtime.py", "orbitkit/export.py", "orbitkit/nb.py",
+  "orbitkit/runtime.py", "orbitkit/export.py", "orbitkit/nb.py", "orbitkit/qc.py",
   "notebooks/00_check_data.ipynb",
 ]
 requirements = ["requirements/core.txt"]

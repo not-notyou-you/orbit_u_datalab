@@ -60,8 +60,9 @@ Kalau ada Sentinel-1, semua lapisan MODIS/GPM direproject ke grid preview S1
 itu MODIS 500 m di AOI kecil jadi PNG belasan piksel, dan GPM punya extent
 berbeda sehingga tidak bisa ditumpuk. Nearest dipakai supaya piksel sensor
 kasar tetap tampil sebagai blok — seperti di Worldview/GEE — bukan gradien
-hasil interpolasi. Tanpa S1, raster kecil diperbesar kelipatan bulat (nearest)
-mendekati MAX_SIDE.
+hasil interpolasi. Tanpa S1 (dataset MODIS+GPM) raster MODIS yang jadi grid
+bersama, diperbesar kelipatan bulat (nearest) mendekati MAX_SIDE, dan GPM
+direproject ke sana; tanpa MODIS juga, tiap raster diperbesar sendiri.
 
 Keduanya ditulis RGBA/LA — piksel NoData jadi transparan, bukan hitam. Hitam
 adalah nilai yang sah untuk backscatter rendah (air tenang), jadi memetakan
@@ -947,8 +948,10 @@ def _colored_info(entries: list[dict]) -> dict:
         "grid": (
             "When Sentinel-1 is present, MODIS/GPM are reprojected onto the S1 "
             "preview grid (nearest-neighbour; see 'aligned_to') so all PNGs "
-            "of one date have the same size and can be stacked. MODIS 250/500 m "
-            "pixels and GPM 0.1-degree cells appear as blocks."
+            "of one date have the same size and can be stacked. Without "
+            "Sentinel-1 the MODIS raster is the shared grid and GPM is "
+            "reprojected onto it. MODIS 250/500 m pixels and GPM 0.1-degree "
+            "cells appear as blocks."
         ),
         "ideal_use_cases": [
             "Figures for reports, posters, and presentations",
@@ -1099,6 +1102,19 @@ def generate_previews(
             except Exception:
                 logger.exception("[M10] gagal baca grid %s, lapisan aux tanpa grid bersama", s1_key)
             break
+    # Tanpa Sentinel-1 (dataset MODIS+GPM, D37) grid bersamanya raster MODIS:
+    # sama dengan stack fusion-nya yang dirakit di grid MODIS 500 m. Tanpa ini
+    # PNG MODIS dan GPM satu tanggal berbeda ukuran dan extent, jadi tidak
+    # bisa ditumpuk -- persis masalah yang diselesaikan grid S1.
+    if grid is None:
+        for aux_key in ("modis_flood", "modis_ndvi", "modis_ndwi"):
+            if aux_key in inputs:
+                try:
+                    grid = _preview_grid(inputs[aux_key], max_side=max_side)
+                    grid_source = aux_key
+                except Exception:
+                    logger.exception("[M10] gagal baca grid %s, lapisan aux tanpa grid bersama", aux_key)
+                break
 
     for spec in PREVIEW_SPECS:
         src_path = inputs.get(spec.key)
